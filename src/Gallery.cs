@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 
@@ -29,35 +30,62 @@ namespace ClipSave
             MotionUnverified = false;
             info.IsGallery = true;
             info.Urls.Clear();
-            bool needStills = info.Photos.Count == 0 || info.Photos.Any(p => p.Images.Count == 0);
-            bool needMotion = Mode != GalleryMode.Images && info.Photos.Any(p => p.Motion.Count == 0);
-            if (needMotion || needStills)
-            {
-                Update(Mode == GalleryMode.Images ? "正在检查图片…" : "正在检查实况片段…");
-                var slide = new Uri("https://www.iesdouyin.com/web/api/v2/aweme/slidesinfo/?reflow_source=reflow_page&aweme_ids=%5B" + id + "%5D&request_source=200");
-                VideoInfo detail = OptionalDetails(slide, id);
-                MotionUnverified = Mode != GalleryMode.Images &&
-                    (detail == null || !detail.IsGallery || detail.Photos.Count < Math.Max(1, info.Photos.Count));
-                MergeGallery(info, detail);
-            }
+            // The first page may contain every slide yet advertise only a
+            // preview. Check the other public records even in picture-only mode.
+            bool verifyMotion = Mode != GalleryMode.Images;
+            bool missingClips = verifyMotion && (info.Photos.Count == 0 ||
+                info.Photos.Any(p => p.Motion.Count == 0 && !p.Restricted && !p.MotionRestricted));
+            Update("正在核对公开图片和实况画质…");
+            var slide = new Uri("https://www.iesdouyin.com/web/api/v2/aweme/slidesinfo/?reflow_source=reflow_page&aweme_ids=%5B" + id + "%5D&request_source=200");
+            VideoInfo detail = OptionalDetails(slide, id);
+            MotionUnverified = missingClips && !CompleteRecord(detail, info);
+            MergeGallery(info, detail);
             if (!info.Unavailable && (info.Photos.Count == 0 || info.Photos.All(p => p.Images.Count == 0)))
                 MergeGallery(info, OptionalDetails(new Uri("https://www.iesdouyin.com/share/note/" + id + "/"), id));
-            // A complete set of stills does not imply that a mobile response
-            // contains all Live Photo streams. Check the rendered public post.
+
             var desktop = network as IPublicGallery;
-            if (!info.Unavailable && Mode != GalleryMode.Images && desktop != null &&
-                (info.Photos.Count == 0 || info.Photos.Any(p => p.Motion.Count == 0 && !p.Restricted && !p.MotionRestricted)))
+            if (!info.Unavailable && desktop != null)
             {
-                Update("正在通过公开网页核对每张照片的实况片段…");
+                Update(verifyMotion ? "正在核对网页版图片和实况片段…" : "正在核对网页版图片尺寸…");
                 var page = desktop.ReadGallery(id, token);
                 token.ThrowIfCancellationRequested();
-                MotionUnverified = page == null || !page.IsGallery || page.Photos.Count < Math.Max(1, info.Photos.Count);
+                bool complete = CompleteRecord(page, info);
+                if (verifyMotion && info.Photos.Any(p => p.Motion.Count == 0 && !p.Restricted && !p.MotionRestricted))
+                    MotionUnverified = !complete;
+                qualityPageMissing = !complete;
                 MergeGallery(info, page);
+                // A successful desktop response can repeat the mobile resize
+                // template. Recheck that case once; never retry a denied page.
+                if (complete && !info.Unavailable && info.Photos.Any(OnlyPreviewDimensions))
+                {
+                    Update("仅发现预览尺寸，正在复查公开大图…");
+                    var second = desktop.ReadGallery(id, token);
+                    token.ThrowIfCancellationRequested();
+                    MergeGallery(info, second);
+                }
             }
-            if (Mode != GalleryMode.Images && info.Photos.Any(p => p.IsLive && p.Motion.Count == 0 && !p.Restricted && !p.MotionRestricted))
+            if (verifyMotion && info.Photos.Any(p => p.IsLive && p.Motion.Count == 0 && !p.Restricted && !p.MotionRestricted))
                 MotionUnverified = true;
             token.ThrowIfCancellationRequested();
             return info;
+        }
+
+        static bool CompleteRecord(VideoInfo detail, VideoInfo main)
+        {
+            return detail != null && !detail.Unavailable && detail.IsGallery && detail.Photos.Count >= Math.Max(1, main.Photos.Count);
+        }
+
+        bool OnlyPreviewDimensions(PhotoInfo photo)
+        {
+            if (photo.Restricted || photo.Original || photo.Width <= 0 || photo.Height <= 0 ||
+                photo.ImageSourceWidth > 0 || (Mode == GalleryMode.Live && !photo.IsLive)) return false;
+            string bounds = ":" + photo.Width + ":" + photo.Height + ":";
+            return photo.Images.Any(address => {
+                Uri uri;
+                return Uri.TryCreate(address, UriKind.Absolute, out uri) &&
+                    uri.Host.EndsWith(".douyinpic.com", StringComparison.OrdinalIgnoreCase) &&
+                    uri.AbsolutePath.Contains("~tplv-dy-") && uri.AbsolutePath.Contains(bounds);
+            });
         }
 
         VideoInfo OptionalDetails(Uri url, string id)
@@ -135,9 +163,8 @@ namespace ClipSave
                                 bool motion = imageFirst ? pass == 1 : pass == 0;
                                 string kind = motion ? "实况片段" : "图片";
                                 AlbumProgress(done, total, "正在打包第 " + item.Index + " 张" + (motion ? "的实况片段" : "图片"));
-                                var choices = motion ? photo.Motion : photo.Images;
                                 bool embedded;
-                                string failure = AddMedia(zip, folder, choices, motion, name, checkEmbedded && !motion, out embedded);
+                                string failure = AddMedia(zip, folder, photo, motion, name, checkEmbedded && !motion, out embedded);
                                 ++done;
                                 if (failure == null)
                                 {
@@ -152,6 +179,7 @@ namespace ClipSave
                                 }
                                 else
                                 {
+                                    qualityLines.Add(name + "　" + kind + "　未保存");
                                     missing.Add(name + " " + kind + "　" + failure);
                                     // A lone still does not satisfy a live-only request.
                                     if ((motion || checkEmbedded) && Mode == GalleryMode.Live) { ++done; break; }
@@ -178,6 +206,7 @@ namespace ClipSave
                 token.ThrowIfCancellationRequested();
                 string result = Mp4.CommitAlbum(temp, folder, caption, id);
                 own = false;
+                FinishQuality();
                 return result;
             }
             finally { if (own) DeleteTemporary(temp); }
@@ -188,76 +217,7 @@ namespace ClipSave
             return Path.Combine(folder, ".sy-" + Guid.NewGuid().ToString("N") + ".part");
         }
 
-        // Validate before adding an entry: a broken CDN response can be retried
-        // without leaving a second or incomplete copy inside the archive.
-        string AddMedia(ZipArchive zip, string folder, IList<string> choices, bool motion, string name,
-            bool checkEmbedded, out bool embedded)
-        {
-            embedded = false;
-            string failure = "作品未提供可用的公开地址。";
-            foreach (string address in choices.Distinct().Take(8))
-            {
-                token.ThrowIfCancellationRequested();
-                Uri url;
-                if (!Uri.TryCreate(address, UriKind.Absolute, out url)) continue;
-                string part = TempName(folder);
-                string converted = null;
-                bool created = false;
-                try
-                {
-                    string extension;
-                    string selected = part;
-                    try
-                    {
-                        using (var output = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, FileOptions.SequentialScan))
-                        {
-                            created = true;
-                            DownloadAsset(Links.Safe(url, true), output, motion);
-                        }
-                        token.ThrowIfCancellationRequested();
-                        long end = 0;
-                        extension = motion ? (Mp4.InspectIsQuickTime(part) ? ".mov" : ".mp4") : PhotoFormat.Inspect(part, out end);
-                        embedded = checkEmbedded && Mp4.HasEmbeddedMovie(part, end);
-                        if (checkEmbedded && Mode == GalleryMode.Live && !embedded)
-                            throw new InvalidDataException("未找到内嵌的实况片段。");
-                        // Raw mode keeps every byte, including metadata, animation
-                        // and any motion payload appended to an existing picture.
-                        if (!motion && !PreserveSource)
-                        {
-                            converted = TempName(folder);
-                            string finalFormat = ImageExport.Prepare(part, extension, converted, Format, token);
-                            if (finalFormat != extension) selected = converted;
-                            extension = finalFormat;
-                            if (extension != ".jpg" && extension != ".png" && extension != ".gif")
-                                throw new InvalidDataException("该图片无法转换为 JPEG、PNG 或 GIF。");
-                        }
-                    }
-                    catch (UserError ex) { failure = ex.Message; continue; }
-                    catch (InvalidDataException ex) { failure = ex.Message; continue; }
-                    catch (WebException) { failure = "媒体连接失败或超时。"; continue; }
-                    using (var source = File.OpenRead(selected))
-                    using (var output = zip.CreateEntry(name + extension, CompressionLevel.NoCompression).Open())
-                    {
-                        var buf = new byte[131072];
-                        int read;
-                        while ((read = source.Read(buf, 0, buf.Length)) > 0)
-                        {
-                            token.ThrowIfCancellationRequested();
-                            output.Write(buf, 0, read);
-                        }
-                    }
-                    return null;
-                }
-                finally
-                {
-                    if (created) DeleteTemporary(part);
-                    if (converted != null) DeleteTemporary(converted);
-                }
-            }
-            return failure;
-        }
-
-        void DownloadAsset(Uri url, Stream output, bool motion)
+        string DownloadAsset(Uri url, Stream output, bool motion)
         {
             for (int step=0; step<7; ++step)
             {
@@ -274,19 +234,24 @@ namespace ClipSave
                         throw new UserError("服务器未返回对应的媒体文件。");
                     long bytes = 0;
                     var buffer = new byte[131072];
-                    while (true)
+                    using (var digest = SHA256.Create())
                     {
-                        token.ThrowIfCancellationRequested();
-                        int n;
-                        try { n = reply.Body.Read(buffer, 0, buffer.Length); }
-                        catch (IOException) { throw new UserError("网络连接中断。"); }
-                        if (n == 0) break;
-                        output.Write(buffer, 0, n);
-                        bytes += n;
+                        while (true)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            int n;
+                            try { n = reply.Body.Read(buffer, 0, buffer.Length); }
+                            catch (IOException) { throw new UserError("网络连接中断。"); }
+                            if (n == 0) break;
+                            output.Write(buffer, 0, n);
+                            digest.TransformBlock(buffer, 0, n, null, 0);
+                            bytes += n;
+                        }
+                        if (bytes == 0 || (reply.Length >= 0 && bytes != reply.Length))
+                            throw new UserError("文件下载不完整。");
+                        digest.TransformFinalBlock(buffer, 0, 0);
+                        return Convert.ToBase64String(digest.Hash);
                     }
-                    if (bytes == 0 || (reply.Length >= 0 && bytes != reply.Length))
-                        throw new UserError("文件下载不完整。");
-                    return;
                 }
             }
             throw new UserError("媒体地址跳转次数过多。");

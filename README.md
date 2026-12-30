@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="docs/images/cover.png" width="100%" alt="拾映 Shiying 1.9.4，Windows 上的抖音视频、图文和实况照片保存工具">
+  <img src="docs/images/cover.png" width="100%" alt="拾映 1.9.5，Windows 版抖音视频、图文和实况照片保存工具">
 </p>
 
 <p align="center">
-  <a href="https://github.com/rh-rx/shiying/releases/download/v1.9.4/Shiying-1.9.4.exe"><strong>下载 Windows 版</strong></a>　·　
+  <a href="https://github.com/rh-rx/shiying/releases/download/v1.9.5/Shiying-1.9.5.exe"><strong>下载 Windows 版 1.9.5</strong></a>　·　
   <a href="#start">快速开始</a>　·　
   <a href="#batch">批量保存演示</a>　·　
   <a href="docs/screenshots.md">界面截图</a>　·　
@@ -16,15 +16,15 @@
 
 拾映是一款 Windows 桌面工具。粘贴一段抖音分享文案，就能把视频保存到电脑，或将一组图文按顺序打包成 ZIP。想从同一位博主的主页挑几条作品，可以先按序号、类型和标题筛选，再勾选下载。
 
-**1.9.4 新增后台读取。** 点击「加载更多」后，先在拾映里选范围。登录有效时，读取列表不会弹出浏览器窗口。
+**1.9.5 会自动比较图片和实况片段的画质。** 保存后点「画质详情」，按文件名对照来源和实际保存尺寸。单条下载和批量下载都能查看。[了解画质提示](docs/guide.md#quality)
 
 <a id="start"></a>
 ## 快速开始
 
-- **直接运行**　下载 [Shiying-1.9.4.exe](https://github.com/rh-rx/shiying/releases/download/v1.9.4/Shiying-1.9.4.exe)，双击打开。无需安装拾映。[查看版本说明、离线教程与校验清单](https://github.com/rh-rx/shiying/releases/tag/v1.9.4)
+- **直接运行**　下载 [Shiying-1.9.5.exe](https://github.com/rh-rx/shiying/releases/download/v1.9.5/Shiying-1.9.5.exe)，双击即可启动。[离线教程](https://github.com/rh-rx/shiying/releases/download/v1.9.5/Shiying-1.9.5-Guide.html)　·　[截图包](https://github.com/rh-rx/shiying/releases/download/v1.9.5/Shiying-1.9.5-Screenshots.zip)　·　[版本说明与校验清单](https://github.com/rh-rx/shiying/releases/tag/v1.9.5)
 - **从源码运行**　完整解压源码包，双击 `build.cmd`，编译完成后运行 `build\Shiying.exe`。
 
-适用于 Windows 10 / 11，需要 .NET Framework 4.8 或更高的 4.x 版本。读取博主主页和核对实况片段需要 Chrome 或 Edge。
+适用于 Windows 10 / 11，需要 .NET Framework 4.8 或更高的 4.x 版本。读取博主主页和核对网页版画质需要 Chrome 或 Edge。
 
 1. 在抖音点 **分享 → 复制链接**，整段文案可以保留。
 2. 在拾映按 <kbd>Ctrl</kbd> + <kbd>V</kbd>，确认保存位置。首次使用默认存入「下载」文件夹。
@@ -63,13 +63,17 @@
 | :---: | :---: |
 | [![兼容格式，可选 JPEG、PNG 或自动，也可限定只保存实况项](docs/images/09-compatible.png)](docs/images/09-compatible.png) | [![从作品列表中勾选视频和图文](docs/images/07-profile.png)](docs/images/07-profile.png) |
 
-[查看全部 14 张界面截图 →](docs/screenshots.md)　截图来自 1.9.4 实际程序，使用示例链接和本地测试数据。
+[查看全部 16 张界面截图 →](docs/screenshots.md)　所有界面均由 1.9.5 使用示例数据生成。
 
 ## 实况照片和画质
 
 图文按作品分别打包。平台单独提供照片和动态片段时，拾映用相同的序号配对，例如 `002.webp` 和 `002.mp4`。它们会一起保存在 ZIP 内。若视频已嵌在照片里，建议使用 **原样保存 ＋ 全部** 保留整份文件。[查看压缩包示例](docs/guide.md#gallery)
 
-拾映优先选择可用的高画质来源，跳过已知的带水印地址。平台可能已压缩或转码，无法保证取得作者上传前的原文件。画面里已有的文字和标记会保留。
+| 下载完成 | 核对每张图和实况片段 |
+| :---: | :---: |
+| [![图文保存结果](docs/images/15-quality-result.png)](docs/images/15-quality-result.png) | [![画质详情](docs/images/16-quality.png)](docs/images/16-quality.png) |
+
+拾映在后台比较公开页面提供的可用版本，跳过已知带水印的地址。比较多个文件会增加下载耗时和流量，ZIP 里只保留选中的文件。平台可能已压缩或转码，无法保证取得作者上传前的原文件。画面里已有的文字和标记会保留。
 
 ## 隐私与使用范围
 

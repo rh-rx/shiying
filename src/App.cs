@@ -16,8 +16,8 @@ using System.Windows.Media;
 [assembly: AssemblyTitle("拾映 · 抖音作品保存")]
 [assembly: AssemblyDescription("按博主主页勾选作品，原样保存视频、图片和实况片段")]
 [assembly: AssemblyProduct("拾映")]
-[assembly: AssemblyVersion("1.9.4.0")]
-[assembly: AssemblyFileVersion("1.9.4.0")]
+[assembly: AssemblyVersion("1.9.5.0")]
+[assembly: AssemblyFileVersion("1.9.5.0")]
 
 namespace ClipSave
 {
@@ -46,8 +46,10 @@ namespace ClipSave
         readonly TextBox input;
         readonly TextBlock folder, placeholder, status, message, amount, saveText;
         readonly Border card;
-        readonly Grid busy;
-        readonly Button paste, clear, choose, save, cancel;
+        readonly Grid busy, qualityPage;
+        readonly Button paste, clear, choose, save, cancel, qualityButton, copyQuality;
+        readonly ComboBox qualityPosts;
+        readonly TextBox qualityReport;
         readonly ProgressBar progress;
         readonly FrameworkElement downloadIcon, notice;
         readonly Brush border;
@@ -83,6 +85,25 @@ namespace ClipSave
             choose = Get<Button>("Choose");
             save = Get<Button>("Save");
             cancel = Get<Button>("Cancel");
+            qualityPage = Get<Grid>("QualityPage");
+            qualityButton = Get<Button>("QualityButton");
+            qualityPosts = Get<ComboBox>("QualityPosts");
+            qualityReport = Get<TextBox>("QualityReport");
+            copyQuality = Get<Button>("CopyQuality");
+            qualityButton.Click += delegate { ShowQuality(true); };
+            Get<Button>("QualityBack").Click += delegate { ShowQuality(false); };
+            qualityPosts.SelectionChanged += delegate { SelectQuality(); };
+            copyQuality.Click += delegate
+            {
+                var item = qualityPosts.SelectedItem as GalleryReport;
+                if (item == null) return;
+                try
+                {
+                    Clipboard.SetText(item.Label + Environment.NewLine + item.Summary + Environment.NewLine + item.Body);
+                    copyQuality.Content = "已复制";
+                }
+                catch (ExternalException) { copyQuality.Content = "请重试"; }
+            };
             downloadIcon = Get<FrameworkElement>("DownloadIcon");
             notice = Get<FrameworkElement>("Notice");
             border = card.BorderBrush;
@@ -125,7 +146,7 @@ namespace ClipSave
                     + "作品清单　可粘贴多条完整的抖音作品网址，每行一条，也可导入 UTF-8 格式的 TXT 清单。仅下载勾选的条目。\n\n"
                     + "原样保存　保留平台返回的媒体内容与格式，包括 WebP 图片和 MOV 视频。平台可能已转码，无法保证与作者上传前的文件一致。\n\n"
                     + "兼容格式　普通视频保存为 MP4。遇到 MOV 时调用本机 FFmpeg 无损转封装，支持识别剪映自带版本。\n\n"
-                    + "图文会打包成 ZIP，按作品顺序保留编号。\n"
+                    + "图文会打包成 ZIP，按作品顺序保留编号。图片和实况片段优先保存可用的高画质版本。保存后点「画质详情」核对来源和保存尺寸，批量下载可切换作品。\n"
                     + "全部　　保留所有图片及可用的实况片段。\n"
                     + "仅图片　只保存图片文件。\n"
                     + "仅实况　保存实况照片及其动态片段，跳过普通图片。\n\n"
@@ -134,8 +155,8 @@ namespace ClipSave
                     + "独立的图片与实况片段使用相同编号，例如 002.webp 和 002.mp4。实况片段保留平台提供的格式。\n\n"
                     + "只处理自己创作或已获授权的公开作品。若平台仅提供静态图，将无法取得实况片段。程序不会清除画面中原有的标识。\n\n"
                     + "选择范围后，拾映会沿用本机登录状态在后台读取。只有抖音要求登录或验证时才会打开网页，完成后自动继续。共用电脑请在使用后点击右上角「清除登录」。\n"
-                    + "主页预览与实况核对使用单独的临时窗口。\n"
-                    + "Enter 识别　·　Esc 取消", "使用帮助  ·  拾映 1.9.4", MessageBoxButton.OK, MessageBoxImage.Information);
+                    + "主页预览与图文画质核对使用单独的临时窗口。\n"
+                    + "Enter 识别　·　Esc 取消或返回", "使用帮助  ·  拾映 1.9.5", MessageBoxButton.OK, MessageBoxImage.Information);
             };
             foreach (string name in new[] { "All", "Images", "Live" })
                 Get<RadioButton>(name).Checked += delegate
@@ -176,6 +197,11 @@ namespace ClipSave
             cancel.Click += delegate { Stop(); };
             Window.PreviewKeyDown += async (s, e) =>
             {
+                if (qualityPage.Visibility == Visibility.Visible)
+                {
+                    if (e.Key == Key.Escape && !qualityPosts.IsDropDownOpen) { e.Handled = true; ShowQuality(false); }
+                    return;
+                }
                 if (e.Key == Key.Escape && operation != null) { e.Handled = true; Stop(); return; }
                 if (operation != null) return;
                 if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && !input.IsKeyboardFocusWithin)
@@ -206,11 +232,11 @@ namespace ClipSave
         void RefreshFormat()
         {
             bool raw = Original;
-            Get<TextBlock>("SourceHelp").Text = raw ? "保留平台提供的文件，包括 MOV 和 WebP" : "普通视频存为 MP4，图片按下方格式保存";
+            Get<TextBlock>("SourceHelp").Text = raw ? "优先高画质，保留平台格式（含 MOV 和 WebP）" : "普通视频存为 MP4，图片按下方格式保存";
             Get<StackPanel>("Formats").IsEnabled = !raw && operation == null;
             var format = SelectedFormat();
             Get<TextBlock>("FormatHelp").Text = raw ? "切换到「兼容格式」后可设置" :
-                format == ImageChoice.Jpeg ? "原尺寸高质量照片，透明图保留 PNG" :
+                format == ImageChoice.Jpeg ? "静态图高质量编码，透明图保留 PNG" :
                 format == ImageChoice.Png ? "静态图无损保存，适合文字和截图" : "静态 WebP 转 PNG，动图转 GIF";
         }
 
@@ -251,9 +277,38 @@ namespace ClipSave
             notice.Visibility = note.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        void SetQuality(System.Collections.Generic.IList<GalleryReport> reports, bool batch)
+        {
+            if (reports.Count == 0) return;
+            Get<Grid>("QualityPicker").Visibility = batch ? Visibility.Visible : Visibility.Collapsed;
+            qualityPosts.ItemsSource = reports;
+            qualityPosts.SelectedIndex = 0;
+            qualityButton.Visibility = Visibility.Visible;
+        }
+
+        void SelectQuality()
+        {
+            var item = qualityPosts.SelectedItem as GalleryReport;
+            Get<TextBlock>("QualitySummary").Text = item == null ? "" : item.Summary;
+            qualityReport.Text = item == null ? "" : item.Body;
+            qualityReport.ScrollToHome();
+            copyQuality.Content = "复制详情";
+        }
+
+        void ShowQuality(bool show)
+        {
+            Get<Grid>("Dashboard").Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+            qualityPage.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            Get<Button>("ClearLogin").IsEnabled = !show && operation == null;
+            if (show) qualityReport.Focus();
+            else qualityButton.Focus();
+        }
+
         void Reset()
         {
             saved = null;
+            qualityPosts.ItemsSource = null;
+            qualityButton.Visibility = Visibility.Collapsed;
             Info("", Muted);
             saveText.Text = "识别并保存";
             save.ToolTip = "识别并保存  Enter";
@@ -394,6 +449,9 @@ namespace ClipSave
                     string summary=(result.Cancelled?"已取消　":"批量完成　")+"已保存 "+result.Saved+" / "+picker.Selection.Count+" 条";
                     if(result.Partial>0)summary+="，其中 "+result.Partial+" 条需核对";
                     if(result.Failed>0)summary+="，失败 "+result.Failed+" 条";
+                    SetQuality(result.Reports, true);
+                    if (result.Reports.Count > 0)
+                        summary += "\n" + (result.Reports.Count == 1 ? result.Reports[0].Summary : result.Reports.Count + " 条图文可查看画质详情");
                     string details=String.Join("\n",result.Notes);
                     Info(summary,result.Saved==0?Error:result.Cancelled||result.Notes.Count>0?Brushes.DarkGoldenrod:Success);
                     if(details.Length>0)
@@ -422,6 +480,11 @@ namespace ClipSave
                     if (partial) summary += "，" + downloader.MissingCount + " 项未保存，详见包内清单";
                     else if (uncertain) summary += "，未能核实全部实况信息";
                     else if (!String.IsNullOrEmpty(downloader.LiveNumbers)) summary += "（第 " + downloader.LiveNumbers + " 张）";
+                    if (!String.IsNullOrEmpty(downloader.QualityReport))
+                    {
+                        SetQuality(new[] { new GalleryReport("图文画质详情", downloader) }, false);
+                        if (!String.IsNullOrEmpty(downloader.QualitySummary)) summary += "\n" + downloader.QualitySummary;
+                    }
                     Info((partial ? "已部分打包　" : "已保存 ZIP　") + summary, partial || uncertain ? Brushes.DarkGoldenrod : Success);
                     status.ToolTip = file + (uncertain ? "\n实况信息不完整。建议确认本机已安装 Chrome，稍后重新复制链接重试。" : "");
                 }

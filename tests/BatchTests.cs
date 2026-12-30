@@ -78,6 +78,7 @@ internal static class BatchTests
         Check(fake.Requests.SequenceEqual(new[] { Page(4), Clip, Page(3), Page(1), Clip, Page(7) }), "only selected posts");
         Check(result.Saved == 2 && result.Partial == 0 && result.Failed == 2 && !result.Cancelled, "continue after failure");
         Check(result.Notes.Count == 2 && result.Notes.All(s => !s.Contains("private-test-value")), "private diagnostics");
+        Check(result.Reports.Count == 0, "ordinary video has no photo report");
         Check(result.LastPath.EndsWith(Post(1).Id + ".mp4"), "last successful file survives final failure");
         Check(Directory.GetFiles(root).Length == 2 && Directory.GetFiles(root).All(path =>
             File.ReadAllBytes(path).SequenceEqual(sample)), "exact bytes and no additional files");
@@ -91,6 +92,9 @@ internal static class BatchTests
         Check(result.Saved == 1 && result.Partial == 1 && result.Failed == 0, "partial is a subset of saved");
         string note = result.Notes.Single();
         Check(note.Contains(expected) && !note.Contains("private-test-value"), "gallery note");
+        var report = result.Reports.Single();
+        Check(report.Label.Contains(Post(n).Id) && report.Body.Contains("001.png") && !String.IsNullOrEmpty(report.Summary)
+            && !report.Body.Contains("private-test-value") && !report.Body.Contains("https://"), "gallery quality details");
         using (var zip = new ZipArchive(File.OpenRead(result.LastPath), ZipArchiveMode.Read))
             Check(zip.GetEntry("001.png") != null && zip.Entries.Count == (n == 5 ? 2 : 1), "gallery archive");
     }
@@ -130,6 +134,10 @@ internal static class BatchTests
             Gallery(6, GalleryMode.All, "未能核实");
             Cancel();
             Check(Directory.GetFiles(root).Length == 5 && !Directory.GetFiles(root, "*.part").Any(), "no temp files");
+            var mixed = Batch.Run(new[] { Post(6), Post(1), Post(3), Post(5) }, root,
+                () => new Downloader(new Fake(), null, CancellationToken.None) { Mode = GalleryMode.Images }, null, CancellationToken.None);
+            Check(mixed.Reports.Count == 2 && mixed.Reports[0].Label.Contains(Post(6).Id) &&
+                mixed.Reports[1].Label.Contains(Post(5).Id), "quality picker keeps successful gallery order");
             var failures = Batch.Run(Enumerable.Range(1, 30).Select(Post).ToArray(), root,
                 () => { throw new IOException(Missing); }, null, CancellationToken.None);
             Check(failures.Failed == 30 && failures.Notes.Count == 21 && failures.Notes.Last().Contains("10"), "bounded notes");

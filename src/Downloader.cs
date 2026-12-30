@@ -152,6 +152,7 @@ namespace ClipSave
 
         public string Save(string input, string folder)
         {
+            ResetQuality();
             SavedSize = ""; Remuxed = false; UsedAlternate = false;
             ImageCount = MotionCount = EmbeddedCount = MissingCount = 0;
             MotionUnverified = false;

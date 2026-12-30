@@ -1,10 +1,18 @@
 [← 项目首页](../README.md)　·　[使用教程](guide.md)　·　[常见问题](guide.md#troubleshooting)
 
-# 拾映 1.9.4 界面图册
+# 拾映 1.9.5 界面图册
 
-以下 14 张截图都来自 Windows 版拾映。演示使用虚构的博主、作品和路径，链接只用于展示。点击任意截图可以查看大图。
+以下 16 张截图来自 Windows 版拾映 1.9.5。演示使用虚构的博主、作品和路径，链接只用于展示。点击任意截图可以查看大图。
 
-[主窗口与保存格式](#main)　·　[主页批量选择](#walkthrough)　·　[进度与结果](#results)
+[下载完整截图包](https://github.com/rh-rx/shiying/releases/download/v1.9.5/Shiying-1.9.5-Screenshots.zip)　·　[主窗口与保存格式](#main)　·　[主页批量选择](#walkthrough)　·　[进度与结果](#results)
+
+## 查看画质详情
+
+| 15　图文保存结果 | 16　来源与实际保存尺寸 |
+| :---: | :---: |
+| [![点击画质详情](images/15-quality-result.png)](images/15-quality-result.png) | [![查看实况图和视频的尺寸](images/16-quality.png)](images/16-quality.png) |
+
+[如何理解来源尺寸与画质提示](guide.md#quality)
 
 <a id="main"></a>
 ## 打开软件，选择保存方式

@@ -138,8 +138,81 @@ internal static class PhotoParserTests
         Check(merged.All(p => !p.IsLive && p.Motion.Count == 0), "no motion from audio or empty metadata");
     }
 
+    static void CheckQuality()
+    {
+        const string high = Video + "?quality=high", mid = Video + "?quality=mid";
+        const string best = Video + "?quality=best", large = Second + "?large=1";
+        var lowPage = Album(new { uri = "x", width = 360, height = 640, url_list = new[] { Second },
+            resolution_log_param = new { image_source_width = 5712, image_source_height = 4284,
+                video_source_width = 1920, video_source_height = 1440 },
+            video = new { width = 360, height = 640, play_addr = new { url_list = new[] { Video } } } });
+        var highPage = Album(new { uri = "x", width = 1200, height = 1600, urlList = new[] { large },
+            video = new { uri = Key, width = 720, height = 960, playAddrSize = 230000,
+                playAddr = new[] { new { src = high } },
+                originalPlayAddr = new { width = 1080, height = 1920, urlList = new[] { best } },
+                bitRateList = new object[] {
+                    new { width = 720, height = 960, bitRate = 320000, dataSize = 123000, playAddr = mid },
+                    new { width = 720, height = 960, bitRate = 800000, playAddr = high }
+                } } });
+        foreach (var order in new[] { new[] { lowPage, highPage }, new[] { highPage, lowPage } })
+        {
+            var merged = PhotoInfo.Merge(Parse(order[0]).Photos, Parse(order[1]).Photos);
+            var photo = merged.Single();
+            Check(photo.Images.SequenceEqual(new[] { large, Second }) &&
+                photo.RankOf(Second, false).Width == 360 && photo.RankOf(large, false).Height == 1600,
+                "all still candidates retain independent dimensions after merging");
+            Check(photo.Motion.SequenceEqual(new[] { best, high, mid, Video, Playback.PublicStream(Key) }) &&
+                photo.RankOf(best, true).Native && photo.RankOf(Video, true).Width == 360,
+                "rank all motion sources across pages by original flag, pixels and bitrate");
+            Check(photo.RankOf(high, true).BitRate == 800000 && photo.RankOf(high, true).Bytes == 230000,
+                "same URL combines primary size and stream bitrate");
+            Check(photo.ImageSourceWidth == 5712 && photo.ImageSourceHeight == 4284 &&
+                photo.VideoSourceWidth == 1920 && photo.VideoSourceHeight == 1440 &&
+                photo.Width == 1200 && photo.Height == 1600, "capture dimensions independent of media variants");
+            var richer = Album(new { uri = "x", resolutionLogParam = new { imageSourceWidth = 4000,
+                imageSourceHeight = 3000, videoSourceWidth = 3840, videoSourceHeight = 2160 },
+                video = new { play_addr = new { width = 720, height = 960,
+                    bit_rate = 800000, data_size = 350000, url_list = new[] { mid } } } });
+            var third = PhotoInfo.Merge(merged, Parse(richer).Photos).Single();
+            Check(third.Motion.SequenceEqual(new[] { best, mid, high, Video, Playback.PublicStream(Key) }) &&
+                third.RankOf(mid, true).Bytes == 350000 && photo.RankOf(mid, true).Bytes == 123000,
+                "third page promotes a duplicate by size without mutating earlier records");
+            Check(third.ImageSourceWidth == 5712 && third.ImageSourceHeight == 4284 &&
+                third.VideoSourceWidth == 3840 && third.VideoSourceHeight == 2160,
+                "choose intact source dimension pairs for each media type");
+        }
+
+        var snake = Parse(Album(new { video = new { uri = Key, width = 720, height = 960,
+            bit_rate = 400000, play_addr = Video, bit_rate_list = new[] {
+                new { width = 1080, height = 1440, real_bitrate = 900000, play_addr = high } } } })).Photos.Single();
+        Check(snake.Motion.SequenceEqual(new[] { high, Video, Playback.PublicStream(Key) }) &&
+            snake.RankOf(high, true).BitRate == 900000 && !snake.RankOf(Playback.PublicStream(Key), true).Native,
+            "a primary bitrate cannot hide the higher ladder or promote the generated fallback");
+
+        var q75 = Pic.Replace(":q80.", ":q75.");
+        var q80 = Pic;
+        var p = Parse(new[] {
+            Album(new { uri = "q", width = 1080, height = 1440, urlList = new[] { q75 } }),
+            Album(new { uri = "q", width = 1080, height = 1440, urlList = new[] { q80 } }),
+            Album(new { uri = "q", width = 2400, height = 3200, urlList = new[] { large } })
+        }).Photos.Single();
+        Check(p.Images.SequenceEqual(new[] { large, q80, q75 }) && p.RankOf(q80, false).ImageQuality == 80 &&
+            p.RankOf(q75, false).ImageQuality == 75, "template quality breaks ties only after pixels");
+        var original = Parse(Album(new { uri = "q", originalImage = new { urlList = new[] { q75 } } }));
+        var combined = PhotoInfo.Merge(new System.Collections.Generic.List<PhotoInfo> { p }, original.Photos).Single();
+        Check(combined.Images.First() == q75 && combined.RankOf(q75, false).Native && combined.Width == 1080,
+            "original URL annotation augments existing dimensions");
+        p = Parse(Album(new { uri = "unavailable", url_list = new[] { Pic.Replace(":q80.", ":q999.") },
+            resolutionLogParam = new { imageSourceWidth = 99999999, imageSourceHeight = 1280,
+                videoSourceWidth = 720, videoPublishHeight = 960 } })).Photos.Single();
+        Check(p.ImageSourceWidth == 0 && p.ImageSourceHeight == 0 && p.VideoSourceWidth == 0 &&
+            p.VideoSourceHeight == 0 && !p.IsLive && p.RankOf(p.Images[0], false).ImageQuality == 0,
+            "bad dimensions and unrelated fields cannot supply source metadata");
+    }
+
     static void Main(string[] args)
     {
+        CheckQuality();
         CheckMerge();
         CheckDesktop();
         var first = new {

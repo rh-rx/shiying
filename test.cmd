@@ -4,7 +4,7 @@ pushd "%~dp0"
 set "fw=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319"
 if not exist "%fw%\csc.exe" set "fw=%SystemRoot%\Microsoft.NET\Framework\v4.0.30319"
 set "common=/nologo /codepage:65001 /target:exe /r:System.IO.Compression.dll /r:System.Web.Extensions.dll /r:%fw%\WPF\WindowsBase.dll /r:%fw%\WPF\PresentationCore.dll /r:%fw%\System.Xaml.dll"
-set "core=src\Profile.cs src\LoginStorage.cs src\ProfileData.cs src\Batch.cs src\PostList.cs src\Downloader.cs src\Gallery.cs src\PublicGallery.cs src\PhotoFormat.cs src\ImageExport.cs src\AnimatedWebP.cs src\Remux.cs src\Links.cs src\Mp4.cs src\PageParser.cs src\Transport.cs"
+set "core=src\Profile.cs src\LoginStorage.cs src\ProfileData.cs src\Batch.cs src\PostList.cs src\Downloader.cs src\Gallery.cs src\Quality.cs src\PublicGallery.cs src\PhotoFormat.cs src\ImageExport.cs src\AnimatedWebP.cs src\Remux.cs src\Links.cs src\Mp4.cs src\PageParser.cs src\Transport.cs"
 "%fw%\csc.exe" %common% /out:tests\Mp4Tests.exe src\Mp4.cs tests\Mp4Tests.cs
 if errorlevel 1 goto :failed
 tests\Mp4Tests.exe tests\sample.mp4

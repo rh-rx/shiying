@@ -11,6 +11,47 @@ using Map = System.Collections.Generic.IDictionary<string, object>;
 
 namespace ClipSave
 {
+    // Metadata is attached to the exact URL, including when the same slide is
+    // encountered on multiple pages. Do not use capture dimensions as a stream size.
+    internal sealed class MediaQuality : IComparable<MediaQuality>
+    {
+        public bool Native;
+        public string FileId;
+        public int Width, Height, ImageQuality;
+        public long Pixels, BitRate, Bytes;
+
+        public int CompareTo(MediaQuality other)
+        {
+            if (other == null) return 1;
+            int n = Native.CompareTo(other.Native);
+            if (n == 0) n = Pixels.CompareTo(other.Pixels);
+            if (n == 0) n = BitRate.CompareTo(other.BitRate);
+            if (n == 0) n = ImageQuality.CompareTo(other.ImageQuality);
+            if (n == 0) n = Bytes.CompareTo(other.Bytes);
+            return n;
+        }
+
+        // Duplicate metadata can supply complementary details about the same file.
+        internal static MediaQuality Combine(MediaQuality a, MediaQuality b)
+        {
+            if (a == null) return b;
+            var size = a.Pixels >= b.Pixels ? a : b;
+            return new MediaQuality {
+                Native = a.Native || b.Native, Pixels = size.Pixels, Width = size.Width, Height = size.Height,
+                FileId = a.FileId ?? b.FileId,
+                BitRate = Math.Max(a.BitRate, b.BitRate), Bytes = Math.Max(a.Bytes, b.Bytes),
+                ImageQuality = Math.Max(a.ImageQuality, b.ImageQuality)
+            };
+        }
+
+        internal MediaQuality WithImageQuality(int level)
+        {
+            var copy = (MediaQuality)MemberwiseClone();
+            copy.ImageQuality = level;
+            return copy;
+        }
+    }
+
     internal sealed class PhotoInfo
     {
         public List<string> Images = new List<string>();
@@ -20,6 +61,57 @@ namespace ClipSave
         public bool Restricted, MotionRestricted;
         public string Key = "";
         public int Width, Height; // Still image dimensions, not the motion clip's.
+
+        public int ImageSourceWidth, ImageSourceHeight, VideoSourceWidth, VideoSourceHeight;
+        internal readonly Dictionary<string, MediaQuality> ImageRanks = new Dictionary<string, MediaQuality>(StringComparer.Ordinal);
+        internal Dictionary<string, MediaQuality> MotionRanks = new Dictionary<string, MediaQuality>(StringComparer.Ordinal);
+
+        public MediaQuality RankOf(string url, bool motion)
+        {
+            MediaQuality rank;
+            if (url != null && (motion ? MotionRanks : ImageRanks).TryGetValue(url, out rank)) return rank;
+            return motion ? new MediaQuality() : new MediaQuality { Native = Original,
+                Pixels = (long)Width * Height, Width = Width, Height = Height };
+        }
+
+        internal void SortSources(bool motion)
+        {
+            if (motion)
+            {
+                Motion = Motion.OrderBy(Playback.Generated).ThenByDescending(url => MotionRanks[url]).ToList();
+                return;
+            }
+            if (Images.Count == 0) return;
+            Images = Images.OrderByDescending(url => ImageRanks[url]).ToList();
+            var best = ImageRanks[Images[0]];
+            Original = best.Native;
+            Width = best.Width;
+            Height = best.Height;
+        }
+
+        void Include(PhotoInfo source, bool motion)
+        {
+            var ranks = motion ? MotionRanks : ImageRanks;
+            var urls = motion ? Motion : Images;
+            foreach (string url in motion ? source.Motion : source.Images)
+            {
+                MediaQuality prior;
+                if (!ranks.TryGetValue(url, out prior)) urls.Add(url);
+                ranks[url] = MediaQuality.Combine(prior, source.RankOf(url, motion));
+            }
+        }
+
+        internal void SourceSize(bool motion, long w, long h)
+        {
+            if (w <= 0 || h <= 0 || w > 32768 || h > 32768) return;
+            if (motion)
+            {
+                if (w * h > (long)VideoSourceWidth * VideoSourceHeight)
+                { VideoSourceWidth = (int)w; VideoSourceHeight = (int)h; }
+            }
+            else if (w * h > (long)ImageSourceWidth * ImageSourceHeight)
+            { ImageSourceWidth = (int)w; ImageSourceHeight = (int)h; }
+        }
 
         // A null value means that the key is ambiguous within this sequence.
         static Dictionary<string, PhotoInfo> Index(List<PhotoInfo> items)
@@ -64,15 +156,18 @@ namespace ClipSave
                 };
                 if (!p.Restricted)
                 {
-                    bool preferB = b.Images.Count > 0 && (a.Images.Count == 0 ||
-                        (a.Original != b.Original ? b.Original : (long)b.Width * b.Height > (long)a.Width * a.Height));
-                    var best = preferB ? b : a;
-                    p.Original = best.Original;
-                    p.Width = best.Width;
-                    p.Height = best.Height;
-                    p.Images = best.Images.Concat((preferB ? a : b).Images).Distinct().ToList();
-                    if (!p.MotionRestricted) p.Motion = a.Motion.Concat(b.Motion).Distinct()
-                        .OrderBy(Playback.Generated).ToList();
+                    foreach (var source in new[] { a, b })
+                    {
+                        p.Include(source, false);
+                        p.SourceSize(false, source.ImageSourceWidth, source.ImageSourceHeight);
+                        if (!p.MotionRestricted)
+                        {
+                            p.Include(source, true);
+                            p.SourceSize(true, source.VideoSourceWidth, source.VideoSourceHeight);
+                        }
+                    }
+                    p.SortSources(false);
+                    p.SortSources(true);
                 }
                 combined.Add(p);
             }
@@ -143,6 +238,8 @@ namespace ClipSave
         static readonly Regex NotImage = new Regex(
             @"\.(?:mp3|aac|m4a|opus|mp4|mov|m3u8|mpd|m4s|webm|flv|html?|svg)(?:[?#]|$)|[?&](?:mime_type|mime|type|media_type|format)=(?:audio|music|video|dash|hls)|/aweme/v1/play/",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
+        static readonly Regex ImageLevel = new Regex(@":q([0-9]{1,3})\.(?:webp|jpeg|jpg|png|avif)$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
         static readonly Regex Meta = new Regex(@"<meta\b[^>]{1,16384}>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
         static readonly Regex Attr = new Regex(@"\s+(property|name|content)\s*=\s*(?:""([^""]*)""|'([^']*)')", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
 
@@ -184,35 +281,30 @@ namespace ClipSave
         {
             readonly string id;
             readonly VideoInfo result;
+            readonly bool isMotion;
             readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = Limit, RecursionLimit = 72 };
             readonly Regex videoUrl;
             readonly StringBuilder chunks = new StringBuilder();
-            sealed class Quality
-            {
-                public bool Native;
-                public int Width, Height;
-                public long Pixels, BitRate, Bytes;
-            }
-            readonly Dictionary<string, Quality> qualities = new Dictionary<string, Quality>(StringComparer.Ordinal);
+            readonly Dictionary<string, MediaQuality> qualities = new Dictionary<string, MediaQuality>(StringComparer.Ordinal);
 
-            public void Sort(bool motion = false)
+            public void Sort()
             {
-                result.Urls = result.Urls.OrderBy(url => motion && Playback.Generated(url))
-                    .ThenByDescending(url => qualities[url].Native)
+                result.Urls = result.Urls.OrderByDescending(url => qualities[url].Native)
                     .ThenByDescending(url => qualities[url].Pixels)
                     .ThenByDescending(url => qualities[url].BitRate)
                     .ThenByDescending(url => qualities[url].Bytes).ToList();
                 long highest = result.Urls.Count == 0 ? 0 : result.Urls.Max(url => qualities[url].Pixels);
                 if (highest > 0)
                 {
-                    if (!motion) result.Urls.RemoveAll(url => !qualities[url].Native && qualities[url].Pixels < highest);
+                    result.Urls.RemoveAll(url => !qualities[url].Native && qualities[url].Pixels < highest);
                     var top = result.Urls.Select(url => qualities[url]).First(q => q.Pixels == highest);
                     result.Size(top.Width, top.Height);
                 }
             }
             int budget = 4 * Limit;
-            public Reader(string id, VideoInfo result)
+            public Reader(string id, VideoInfo result, bool motion = false)
             {
+                isMotion = motion;
                 this.id = id;
                 this.result = result;
                 videoUrl = new Regex(@"(?:/video/|[?&](?:modal_id|aweme_id|item_id)=)" + id + @"(?:[/?&#]|$)", RegexOptions.CultureInvariant, Timeout);
@@ -421,7 +513,7 @@ namespace ClipSave
                 foreach (var pair in obj) Walk(pair.Value);
             }
 
-            void Video(Map video, bool motion = false)
+            void Video(Map video)
             {
                 if (Blocked(video) || Flag(video, "is_dash", "isDash") || NotVideoType(video)) return;
                 result.Size((int)Math.Min(32769, Num(video, "width")), (int)Math.Min(32769, Num(video, "height")));
@@ -435,14 +527,19 @@ namespace ClipSave
                 // Prefer an explicit original playback object if one is public.
                 // Keep the same format, watermark and privacy checks as play_addr.
                 foreach (string key in new[] { "original_play_addr", "originalPlayAddr", "origin_play_addr", "originPlayAddr" })
-                    Add(Get(video, key), new Quality { Native = true });
+                    Add(Get(video, key), new MediaQuality { Native = true });
                 if (!Watermark(media) && !Blocked(media) && !NotVideoType(media))
                 {
                     string source = Playback.PublicStream(streamKey);
-                    if (source != null) Add(source, new Quality { Native = true });
+                    if (source != null) Add(source, new MediaQuality { Native = !isMotion });
                 }
-                Add(play, motion ? Rank(video, null) : null);
+                var primary = isMotion ? Rank(video, null) : null;
+                if (isMotion && primary.Bytes == 0) primary.Bytes = Num(video, "play_addr_size", "playAddrSize");
+                Add(play, primary);
                 var rates = Get(video, "bit_rate", "bitRateList", "bitRate") as IList;
+                // Some motion records have both a numeric primary bit_rate and a ladder.
+                if (isMotion && rates == null)
+                    rates = Get(video, "bit_rate_list", "bitRateList") as IList;
                 if (rates != null)
                     foreach (var rate in rates)
                     {
@@ -451,7 +548,12 @@ namespace ClipSave
                         if (Watermark(r)) { result.HasWatermark = true; continue; }
                         if (Blocked(r) || Flag(r, "is_dash", "isDash") || NotVideoType(r)) continue;
                         if (f.Length == 0 || f.Equals("mp4", StringComparison.OrdinalIgnoreCase) || f.Equals("mov", StringComparison.OrdinalIgnoreCase))
-                            Add(Get(r, "play_addr", "playAddr"), Rank(r, null));
+                        {
+                            var stream = Rank(r, null);
+                            if (isMotion) stream.FileId = Str(r, "file_id", "fileId");
+                            if (isMotion && stream.BitRate == 0) stream.BitRate = Num(r, "real_bitrate", "realBitrate");
+                            Add(Get(r, "play_addr", "playAddr"), stream);
+                        }
                     }
                 Add(Get(video, "play_addr_h264", "playAddrH264"));
                 Add(Get(video, "play_api", "playApi"));
@@ -485,21 +587,20 @@ namespace ClipSave
                     items.Add(photo);
                     var map = image as Map;
                     if (image == null) continue;
-                    var stills = new Dictionary<string, Quality>(StringComparer.Ordinal);
-                    Image(image, new Quality(), photo, stills);
-                    if (photo.Restricted) { photo.Images.Clear(); continue; }
-                    photo.Images = photo.Images.OrderByDescending(u => stills[u].Native)
-                        .ThenByDescending(u => stills[u].Pixels).ThenByDescending(u => stills[u].Bytes).ToList();
-                    var best = photo.Images.Count > 0 ? stills[photo.Images[0]] : Rank(map, null);
-                    photo.Original = best.Native;
-                    photo.Width = best.Width;
-                    photo.Height = best.Height;
+                    Image(image, new MediaQuality(), photo, photo.ImageRanks);
+                    if (photo.Restricted) { photo.Images.Clear(); photo.ImageRanks.Clear(); continue; }
+                    if (photo.Images.Count > 0) photo.SortSources(false);
+                    else
+                    {
+                        var hint = Rank(map, null);
+                        photo.Original = hint.Native; photo.Width = hint.Width; photo.Height = hint.Height;
+                    }
                     if (map != null) Live(map, photo);
                 }
                 result.Photos = PhotoInfo.Merge(result.Photos, items);
             }
 
-            static void Image(object data, Quality quality, PhotoInfo photo, Dictionary<string, Quality> ranks)
+            static void Image(object data, MediaQuality quality, PhotoInfo photo, Dictionary<string, MediaQuality> ranks)
             {
                 if (data == null || photo.Images.Count >= 48) return;
                 var array = data as IList;
@@ -515,6 +616,8 @@ namespace ClipSave
                     if (Blocked(obj) || Blocked(Get(obj, "status") as Map)) { photo.Restricted = true; return; }
                     if (Watermark(obj)) return;
                     var rank = Rank(obj, quality);
+                    long imageLevel = Num(obj, "image_quality", "imageQuality", "quality");
+                    rank.ImageQuality = imageLevel > 0 && imageLevel <= 100 ? (int)imageLevel : quality.ImageQuality;
                     foreach (string name in new[] { "original", "origin", "original_image", "originalImage", "origin_image", "originImage",
                         "origin_url_list", "originUrlList", "original_url_list", "originalUrlList", "original_url", "originalUrl",
                         "origin_url", "originUrl", "origin_image_url", "originImageUrl", "original_image_url", "originalImageUrl" })
@@ -523,6 +626,7 @@ namespace ClipSave
                         if (raw == null) continue;
                         var native = Rank(obj, rank);
                         native.Native = true;
+                        native.ImageQuality = rank.ImageQuality;
                         Image(raw, native, photo, ranks);
                     }
                     foreach (string name in new[] { "url_list", "urlList", "image_url_list", "imageUrlList", "url", "src",
@@ -543,9 +647,14 @@ namespace ClipSave
                     int tpl = path.IndexOf("~tplv-", StringComparison.OrdinalIgnoreCase);
                     if (tpl > 0 && tpl <= 1024) photo.Key = path.Substring(0, tpl);
                 }
-                if (ranks.ContainsKey(url)) return;
-                ranks.Add(url, quality);
-                photo.Images.Add(url);
+                // A qNN template is a secondary hint only. Never alter the signed URL.
+                var level = ImageLevel.Match(uri.AbsolutePath);
+                int value;
+                if (quality.ImageQuality == 0 && level.Success && Int32.TryParse(level.Groups[1].Value, out value) && value > 0 && value <= 100)
+                    quality = quality.WithImageQuality(value);
+                MediaQuality prior;
+                if (!ranks.TryGetValue(url, out prior)) photo.Images.Add(url);
+                ranks[url] = MediaQuality.Combine(prior, quality);
             }
 
             void Live(Map image, PhotoInfo photo)
@@ -558,35 +667,38 @@ namespace ClipSave
                 if (video == null) video = Get(live, "video", "motion", "live_photo_video", "livePhotoVideo");
                 var motion = video as Map;
                 var dims = Get(image, "resolution_log_param", "resolutionLogParam") as Map;
+                photo.SourceSize(false, Num(dims, "image_source_width", "imageSourceWidth"), Num(dims, "image_source_height", "imageSourceHeight"));
+                photo.SourceSize(true, Num(dims, "video_source_width", "videoSourceWidth"), Num(dims, "video_source_height", "videoSourceHeight"));
                 photo.MotionRestricted = RestrictedClip(live) || RestrictedClip(motion) || RestrictedClip(direct as Map);
                 photo.IsLive = Flag(image, "is_live_photo", "isLivePhoto", "is_live", "isLive", "live_photo", "livePhoto") ||
                     Num(image, "live_photo_type", "livePhotoType") > 0 || (key.Length > 0 && key != "0" && key != "$undefined") ||
-                    (Num(dims, "video_source_width", "videoSourceWidth") > 0 && Num(dims, "video_source_height", "videoSourceHeight") > 0) ||
+                    photo.VideoSourceWidth > 0 ||
                     (Num(dims, "video_publish_width", "videoPublishWidth") > 0 && Num(dims, "video_publish_height", "videoPublishHeight") > 0) ||
                     photo.MotionRestricted;
                 if (photo.MotionRestricted || NotVideoType(motion) || NotVideoType(live) ||
                     (live == null && video == null && direct == null && key.Length == 0)) return;
                 var data = new VideoInfo();
-                var clip = new Reader(id, data);
+                var clip = new Reader(id, data, true);
                 if (motion != null)
                 {
-                    clip.Video(motion, true);
+                    clip.Video(motion);
                     clip.Add(motion);
-                    if (!Watermark(motion)) clip.Add(Get(motion, "play_url", "playUrl", "video_url", "videoUrl"));
+                    if (!Watermark(motion)) clip.Add(Get(motion, "play_url", "playUrl", "video_url", "videoUrl"), Rank(motion, null));
                     if (key.Length == 0) key = Str(motion, "live_photo_video_id", "livePhotoVideoId", "uri");
                 }
                 else clip.Add(video);
                 if (live != null)
                 {
-                    clip.Video(live, true);
+                    clip.Video(live);
                     if (key.Length == 0) key = Str(live, "live_photo_video_id", "livePhotoVideoId", "video_id", "videoId");
-                    if (!Watermark(live)) clip.Add(Get(live, "video_url", "videoUrl", "play_url", "playUrl"));
+                    if (!Watermark(live)) clip.Add(Get(live, "video_url", "videoUrl", "play_url", "playUrl"), Rank(live, null));
                 }
                 clip.Add(direct);
                 if (!Watermark(motion) && !Watermark(live))
-                    clip.Add(Playback.PublicStream(key), new Quality { Native = true });
-                clip.Sort(true);
+                    clip.Add(Playback.PublicStream(key));
                 photo.Motion = data.Urls;
+                photo.MotionRanks = clip.qualities;
+                photo.SortSources(true);
                 photo.IsLive |= photo.Motion.Count != 0;
             }
 
@@ -605,15 +717,16 @@ namespace ClipSave
                     "withWatermark", "is_watermarked", "isWatermarked", "is_wm");
             }
 
-            static Quality Rank(Map map, Quality parent)
+            static MediaQuality Rank(Map map, MediaQuality parent)
             {
-                var q = parent ?? new Quality();
+                var q = parent ?? new MediaQuality();
                 long w = Num(map, "width"), h = Num(map, "height");
                 long rate = Num(map, "bit_rate", "bitRate", "bitrate");
                 long bytes = Num(map, "data_size", "dataSize", "size");
                 bool valid = w > 0 && h > 0 && w <= 32768 && h <= 32768;
-                return new Quality {
+                return new MediaQuality {
                     Native = q.Native || Flag(map, "is_original", "isOriginal"),
+                    FileId = q.FileId,
                     Width = valid ? (int)w : q.Width, Height = valid ? (int)h : q.Height,
                     Pixels = valid ? w * h : q.Pixels,
                     BitRate = rate > 0 ? rate : q.BitRate,
@@ -621,7 +734,7 @@ namespace ClipSave
                 };
             }
 
-            void Add(object data, Quality quality = null)
+            void Add(object data, MediaQuality quality = null)
             {
                 if (data == null || result.Urls.Count >= 128) return;
                 var array = data as IList;
@@ -642,10 +755,11 @@ namespace ClipSave
                 if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || (uri.Scheme != "https" && uri.Scheme != "http")
                     || !String.IsNullOrEmpty(uri.UserInfo) || NotVideo.IsMatch(url)) return;
                 if (Playback.Marked(uri)) { result.HasWatermark = true; return; }
-                var q = quality ?? new Quality();
-                Quality prior;
+                var q = quality ?? new MediaQuality();
+                MediaQuality prior;
                 if (qualities.TryGetValue(url, out prior))
                 {
+                    if (isMotion) { qualities[url] = MediaQuality.Combine(prior, q); return; }
                     if (prior.Native || (!q.Native && prior.Pixels >= q.Pixels && prior.BitRate >= q.BitRate)) return;
                 }
                 else result.Urls.Add(url);

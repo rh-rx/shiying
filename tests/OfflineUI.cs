@@ -43,6 +43,7 @@ internal static class OfflineUI
             token.ThrowIfCancellationRequested();
             if (media && uri.AbsoluteUri == Photo && Album) return Data(Image, "image/png");
             if (media && uri.AbsoluteUri == Clip) return Data(video, "video/mp4");
+            if (!media && Album && uri.AbsolutePath.EndsWith("/slidesinfo/")) return new Reply { Status = 404 };
             if (!media && uri.AbsoluteUri == ShortUrl)
             {
                 ++Redirects;
@@ -96,6 +97,9 @@ internal static class OfflineUI
         var input = (TextBox)screen.Window.FindName("Input");
         var status = (TextBlock)screen.Window.FindName("Status");
         var action = (TextBlock)screen.Window.FindName("SaveText");
+        var details = (Button)screen.Window.FindName("QualityButton");
+        var page = (Grid)screen.Window.FindName("QualityPage");
+        var body = (TextBox)screen.Window.FindName("QualityReport");
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
         timer.Tick += delegate
         {
@@ -126,6 +130,8 @@ internal static class OfflineUI
                 input.Text = String.Format(templates[i], direct ? current.Direct : current.ShortUrl);
                 // Refuse to launch Explorer if the previous saved state was not reset.
                 if (action.Text != "识别并保存") throw new Exception("Previous save state was not reset.");
+                if (details.Visibility != Visibility.Collapsed || body.Text.Length != 0)
+                    throw new Exception("Previous quality report was not reset.");
                 Wait(screen.Start());
                 string[] added = Directory.GetFiles(output).Except(previous).ToArray();
                 bool ok = !openedPicker && current.Redirects == (direct ? 0 : 1) && current.Pages == 1 &&
@@ -135,8 +141,15 @@ internal static class OfflineUI
                 {
                     using (var zip = new ZipArchive(File.OpenRead(added[0]), ZipArchiveMode.Read))
                         ok = zip.Entries.Count == 2 && Matches(zip, "001.png", Image) && Matches(zip, "001.mp4", video);
+                    ok &= details.Visibility == Visibility.Visible;
+                    details.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    ok &= page.Visibility == Visibility.Visible && body.IsReadOnly && body.Text.Contains("001.png") &&
+                        body.Text.Contains("001.mp4") && !body.Text.Contains("https://") &&
+                        ((TextBlock)screen.Window.FindName("QualitySummary")).Text.Length != 0;
+                    ((Button)screen.Window.FindName("QualityBack")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    ok &= page.Visibility == Visibility.Collapsed && action.Text == "打开所在文件夹";
                 }
-                else if (ok) ok = File.ReadAllBytes(added[0]).SequenceEqual(video);
+                else if (ok) ok = File.ReadAllBytes(added[0]).SequenceEqual(video) && details.Visibility == Visibility.Collapsed;
                 if (!ok) ++failed;
                 Console.WriteLine("{0} {1} {2} {3} picker={4} newFiles={5} {6}", ok ? "OK" : "FAIL", i + 1,
                     i < 4 ? "share" : direct ? "direct" : "short", current.Album ? "album" : "video",

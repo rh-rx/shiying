@@ -54,21 +54,31 @@ namespace ClipSave
 
         internal static string Resolution(string path)
         {
+            int width, height;
+            return TryDimensions(path, out width, out height) ? width + "×" + height : "";
+        }
+
+        internal static bool TryDimensions(string path, out int width, out int height)
+        {
             // Optional metadata must never cause a successful save to fail.
+            width = height = 0;
             try
             {
                 using (var stream = File.OpenRead(path))
                 {
                     var check = new Container(stream, true);
-                    check.ReadBoxes(stream.Length, 0);
-                    return (check.HasBrand || check.QuickTime) && check.HasData ? check.DisplaySize : "";
+                    if (!check.ReadBoxes(stream.Length, 0) || !(check.HasBrand || check.QuickTime) ||
+                        !check.HasData || check.Width == 0 || check.Height == 0) return false;
+                    width = check.Width;
+                    height = check.Height;
+                    return true;
                 }
             }
-            catch (InvalidDataException) { return ""; }
-            catch (IOException) { return ""; }
-            catch (UnauthorizedAccessException) { return ""; }
-            catch (ArgumentException) { return ""; }
-            catch (NotSupportedException) { return ""; }
+            catch (InvalidDataException) { return false; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (ArgumentException) { return false; }
+            catch (NotSupportedException) { return false; }
         }
 
         sealed class Container
@@ -78,7 +88,7 @@ namespace ClipSave
             readonly bool readSize;
             int boxes;
             public bool HasBrand, HasData, QuickTime;
-            public string DisplaySize = "";
+            public int Width, Height;
 
             public Container(Stream input, bool readSize = false)
             {
@@ -125,13 +135,14 @@ namespace ClipSave
                 }
             }
 
-            string TrackSize(long end)
+            void TrackSize(long end, out int width, out int height)
             {
+                width = height = 0;
                 long start = input.Position;
-                if (end - start < 84) return "";
+                if (end - start < 84) return;
                 Read(1);
                 int version = buffer[0];
-                if (version > 1 || end - start < 84 + version * 12) return "";
+                if (version > 1 || end - start < 84 + version * 12) return;
                 // tkhd v1 extends the creation, modification and duration fields.
                 long matrix = start + 40 + version * 12;
                 input.Position = matrix;
@@ -144,14 +155,15 @@ namespace ClipSave
                 input.Position = matrix + 36;
                 Read(8);
                 long w = (Number(0) + 32768L) >> 16, h = (Number(4) + 32768L) >> 16;
-                if (w == 0 || h == 0) return "";
-                return quarterTurn ? h + "×" + w : w + "×" + h;
+                if (w == 0 || h == 0) return;
+                width = (int)(quarterTurn ? h : w);
+                height = (int)(quarterTurn ? w : h);
             }
 
             public bool ReadBoxes(long end, int depth)
             {
                 bool video = false;
-                string sizeText = "";
+                int width = 0, height = 0;
                 while (input.Position < end)
                 {
                     long start = input.Position;
@@ -171,7 +183,7 @@ namespace ClipSave
                     long next = start + (long)size;
                     if (depth == 0 && type == "ftyp") ReadBrand(next);
                     else if (depth == 0 && type == "mdat") HasData |= next > input.Position;
-                    else if (depth == 2 && type == "tkhd" && readSize) sizeText = TrackSize(next);
+                    else if (depth == 2 && type == "tkhd" && readSize) TrackSize(next, out width, out height);
                     else if ((depth == 0 && type == "moov") || (depth == 1 && type == "trak")
                         || (depth == 2 && type == "mdia")) video |= ReadBoxes(next, depth + 1);
                     else if (depth == 3 && type == "hdlr")
@@ -183,7 +195,7 @@ namespace ClipSave
                     }
                     input.Position = next;
                 }
-                if (depth == 2 && video && DisplaySize.Length == 0) DisplaySize = sizeText;
+                if (depth == 2 && video && Width == 0) { Width = width; Height = height; }
                 return video;
             }
         }

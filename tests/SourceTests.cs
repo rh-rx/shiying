@@ -25,7 +25,8 @@ internal static class SourceTests
             var video = new {play_addr=Clip};
             object data = Still == null ? (object)new {aweme_id=Id,video=video} :
                 new {aweme_id=Id, images=new[]{new {originalUrl=Photo,url_list=new[]{"https://test.douyinpic.com/small.jpg"}, video=video}}};
-            if (media) Check(url.AbsoluteUri == Clip || url.AbsoluteUri == Photo, "unrequested rendition");
+            if (media) Check(url.AbsoluteUri == Clip || url.AbsoluteUri == Photo ||
+                url.AbsoluteUri == "https://test.douyinpic.com/small.jpg", "unrequested rendition");
             var b = media ? (url.AbsoluteUri == Clip ? Video : Still) :
                 Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(data));
             return new Reply { Status=200, Length=b.Length, Body=new MemoryStream(b),

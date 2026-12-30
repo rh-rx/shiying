@@ -7,12 +7,29 @@ using System.Threading;
 
 namespace ClipSave
 {
+    // Only keep what the quality view displays. A completed job can then
+    // release its transport, cookies and temporary media addresses.
+    internal sealed class GalleryReport
+    {
+        public string Label { get; private set; }
+        public string Summary { get; private set; }
+        public string Body { get; private set; }
+
+        public GalleryReport(string label, Downloader downloader)
+        {
+            Label = label;
+            Summary = downloader.QualitySummary;
+            Body = downloader.QualityReport;
+        }
+    }
+
     internal sealed class BatchResult
     {
         public int Saved, Partial, Failed;
         public bool Cancelled;
         public string LastPath;
         public List<string> Notes = new List<string>();
+        public List<GalleryReport> Reports = new List<GalleryReport>();
     }
 
     internal static class Batch
@@ -62,6 +79,8 @@ namespace ClipSave
                     var downloader = create();
                     result.LastPath = downloader.Save(post.Link, directory);
                     ++result.Saved;
+                    if (!String.IsNullOrEmpty(downloader.QualityReport))
+                        result.Reports.Add(new GalleryReport(label, downloader));
                     if (downloader.MissingCount == 0 && !downloader.MotionUnverified) continue;
                     ++result.Partial;
                     note = downloader.MissingCount > 0

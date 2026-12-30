@@ -135,7 +135,7 @@ internal static class GalleryTests
         {
             Check(mobile && followed == ShortInput, "mobile or short URL not requested");
             Check(!DetailRequired || detail, "missing gallery detail request");
-            Check(mode != GalleryMode.Images || !detail, "images-only requested unnecessary details");
+            Check(detail, "check quality metadata for every mode");
             Check(requested.SetEquals(media.Keys), "missing expected requests: " + String.Join(", ", media.Keys.Except(requested)));
             Check(bodies.All(x => !x.CanRead), "undisposed response body");
         }
@@ -144,21 +144,22 @@ internal static class GalleryTests
     sealed class RenderFake : Fake, IPublicGallery
     {
         readonly object record;
-        readonly bool shouldRead;
+        public object Recheck;
+        public int ExpectedReads = 1;
         int reads;
-        public RenderFake(object post, object detail, bool shouldRead = true) : base(post)
+        public RenderFake(object post, object detail) : base(post)
         {
             this.record = detail;
-            this.shouldRead = shouldRead;
         }
         public VideoInfo ReadGallery(string id, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             Check(id == Id, "wrong post sent to desktop page");
             ++reads;
-            if (record == null) return null;
+            object page = reads == 1 ? record : Recheck;
+            if (page == null) return null;
             string row = "7:" + Json.Serialize(new object[] { "$", "$L9", null,
-                new { awemeId=Id, aweme=new { statusCode=0, detail=record } }
+                new { awemeId=Id, aweme=new { statusCode=0, detail=page } }
             }) + "\n";
             return PageParser.Parse("<script>self.__pace_f.push(" +
                 Json.Serialize(new object[] { 1, row }) + ")</script>", id);
@@ -166,7 +167,7 @@ internal static class GalleryTests
         public override void Verify(GalleryMode mode)
         {
             base.Verify(mode);
-            Check(reads == (shouldRead ? 1 : 0), "unexpected rendered page count");
+            Check(reads == ExpectedReads, "unexpected rendered page count");
         }
     }
 
@@ -201,7 +202,7 @@ internal static class GalleryTests
     }
 
     // A null expected dictionary means no output should have been committed.
-    static void Run(string name, GalleryMode mode, Fake server, Dictionary<string, byte[]> expected = null, int missing = 0, bool unverified = false, int embedded = 0)
+    static void Run(string name, GalleryMode mode, Fake server, Dictionary<string, byte[]> expected = null, int missing = 0, bool unverified = false, int embedded = 0, string[] expectedQuality = null)
     {
         string dir = Path.Combine(root, (++count).ToString());
         string original = Path.Combine(dir, Title + "_" + Id + ".zip");
@@ -231,7 +232,7 @@ internal static class GalleryTests
                     if (failure != null) throw new Exception(name, failure);
                     string wanted = server.Collision ? Path.ChangeExtension(original, null) + " (2).zip" : original;
                     Check(output == wanted, "archive filename " + output);
-                    int images = expected.Keys.Count(k => k.EndsWith(".png", StringComparison.Ordinal) || k.EndsWith(".jpg", StringComparison.Ordinal));
+                    int images = expected.Keys.Count(k => k.EndsWith(".png", StringComparison.Ordinal) || k.EndsWith(".jpg", StringComparison.Ordinal) || k.EndsWith(".webp", StringComparison.Ordinal));
                     Check(app.EmbeddedCount == embedded, "wrong embedded count in " + name);
                     Check(app.ImageCount == images && app.MotionCount == expected.Count - images && app.MissingCount == missing,
                         "wrong counts in " + name);
@@ -239,6 +240,11 @@ internal static class GalleryTests
                         .Select(k => int.Parse(Path.GetFileNameWithoutExtension(k))).OrderBy(i => i));
                     Check(app.LiveNumbers == (embedded > 0 ? "1" : expectedNumbers), "displayed live numbers for " + name);
                     VerifyZip(output, expected, missing);
+                    Check(!String.IsNullOrEmpty(app.QualityReport) && !app.QualityReport.Contains("http") &&
+                        !app.QualityReport.Contains("private-test-value"), "quality details missing or contain URLs");
+                    if (expectedQuality != null)
+                        foreach (string phrase in expectedQuality)
+                            Check(app.QualityReport.Contains(phrase), name + " expected " + phrase + " in " + app.QualityReport);
                 }
                 if (server.Collision) Check(File.ReadAllText(original) == "keep", "existing ZIP overwritten");
                 Check(Directory.GetFileSystemEntries(dir).Length == (server.Collision ? 1 : 0) + (expected == null ? 0 : 1),
@@ -295,11 +301,78 @@ internal static class GalleryTests
                 new Dictionary<string, byte[]> { {"001.png",Orange}, {"001.mp4",mp4} });
             Run("live only preserves desktop slide number", GalleryMode.Live,
                 new RenderFake(normal, desktop).FileAt(Two, Orange).FileAt(Clip, mp4, "video/mp4"), livePair);
-            Run("images only never opens a browser", GalleryMode.Images,
-                new RenderFake(normal, desktop, false).FileAt(One, Pink).FileAt(Two, Orange), pictures);
-            Run("complete mobile clips require no rendering", GalleryMode.All,
-                new RenderFake(Post(Slide("b", Two, Clip)), null, false).FileAt(Two, Orange).FileAt(Clip, mp4, "video/mp4"),
+            Run("pictures only checks public metadata without fetching video", GalleryMode.Images,
+                new RenderFake(normal, desktop).FileAt(One, Pink).FileAt(Two, Orange), pictures);
+            Run("complete mobile clips survive missing desktop page", GalleryMode.All,
+                new RenderFake(Post(Slide("b", Two, Clip)), null).FileAt(Two, Orange).FileAt(Clip, mp4, "video/mp4"),
                 new Dictionary<string, byte[]> { {"001.png",Orange}, {"001.mp4",mp4} });
+            var morePixels = Convert.FromBase64String("UklGRhYAAABXRUJQVlA4TAoAAAAvA4AAAIj+R/8D"); // 4 x 3 WebP
+            var bigSlide = Post(new {uri="a", width=4, height=3, url_list=new[]{Two},
+                resolution_log_param=new {image_source_width=8,image_source_height=6,video_source_width=1920,video_source_height=1080},
+                video=new { width=1920,height=1080,play_addr=Movie }});
+            var preview = Post(new {uri="a", width=10, height=10, url_list=new[]{One},
+                video=new {width=4096,height=2160,play_addr=Clip}});
+            var hi = new Dictionary<string, byte[]> { {"001.webp",morePixels}, {"001.mov",mov} };
+            foreach (GalleryMode mode in new[]{GalleryMode.All, GalleryMode.Live})
+            {
+                Run("measured pixels beat misleading labels and first records in " + mode, mode,
+                    new RenderFake(preview, bigSlide).FileAt(One,Pink).FileAt(Two,morePixels,"image/webp")
+                        .FileAt(Movie,mov,"video/quicktime").FileAt(Clip,mp4,"video/mp4"),
+                    hi, expectedQuality:new[]{"来源 8×6", "保存 4×3", "低于来源尺寸", "来源 1920×1080", "保存 1920×1080", "已核对 2 个版本"});
+            }
+            Run("higher pixels in the detail page for picture-only mode", GalleryMode.Images,
+                new Fake(preview) { Details=bigSlide }.FileAt(One,Pink).FileAt(Two,morePixels,"image/webp"),
+                new Dictionary<string,byte[]> { {"001.webp",morePixels} }, expectedQuality:new[]{"已核对 2 个版本"});
+            Run("a bad candidate after a successful download leaves the best copy intact", GalleryMode.Images,
+                new Fake(Post(new { uri="a", url_list=new[]{One,Bad} })).FileAt(One,Pink).FileAt(Bad,ErrorPage),
+                new Dictionary<string,byte[]> { {"001.png",Pink} }, expectedQuality:new[]{"部分候选不可用", "保存 1×1"});
+            Run("cancel while comparing alternate cleans up both temporary files", GalleryMode.Images,
+                new Fake(Post(new {uri="a", url_list=new[]{One,Two}})) {CancelAt=Two}.FileAt(One,Pink).FileAt(Two,Orange));
+            const string q60 = "https://test.douyinpic.com/a~tplv-dy-aweme-images:q60.png";
+            const string q90 = "https://test.douyinpic.com/a~tplv-dy-aweme-images:q90.png";
+            const string mirror = "https://other.douyinpic.com/a~tplv-dy-aweme-images:q90.png?x-signature=testing";
+            Run("equal-size same-codec prefers quality over first URL, skips identical mirror", GalleryMode.Images,
+                new Fake(Post(new {uri="a", url_list=new[]{q60,q90,mirror}})).FileAt(q60,Pink).FileAt(q90,Orange),
+                new Dictionary<string,byte[]> { {"001.png",Orange} });
+            Run("failure on first mirror keeps the backup eligible", GalleryMode.Images,
+                new Fake(Post(new {uri="a", url_list=new[]{q90,mirror}})).FileAt(q90,ErrorPage).FileAt(mirror,Orange),
+                new Dictionary<string,byte[]> { {"001.png",Orange} }, expectedQuality:new[]{"已核对 1 个版本"});
+            var noSize = Post(new { uri="a", originalUrl=One, url_list=new[]{Two} });
+            const string thumb = "https://test.douyinpic.com/a~tplv-dy-lqen-new:1:1:q80.webp";
+            var small = Post(new {uri="a",width=1,height=1,url_list=new[]{thumb}});
+            Run("preview-only desktop result gets one chance for a full-sized picture", GalleryMode.Images,
+                new RenderFake(small,small){ExpectedReads=2,Recheck=bigSlide}.FileAt(thumb,Pink).FileAt(Two,morePixels,"image/webp"),
+                new Dictionary<string,byte[]> { {"001.webp",morePixels} });
+            Run("preview-only repeat stops after one recheck", GalleryMode.Images,
+                new RenderFake(small,small){ExpectedReads=2,Recheck=small}.FileAt(thumb,Pink),
+                new Dictionary<string,byte[]> { {"001.png",Pink} });
+            Run("never recheck a denied page", GalleryMode.Images,
+                new RenderFake(small,new { awemeId=Id, isPrivate=true, images=new[]{first} }));
+            Run("different addresses for the same content count as one version", GalleryMode.Images,
+                new Fake(noSize).FileAt(One,Pink).FileAt(Two,Pink),
+                new Dictionary<string,byte[]> { {"001.png",Pink} },expectedQuality:new[]{"已核对 1 个版本"});
+            Run("unlabelled larger file beats a misleading original label", GalleryMode.Images,
+                new Fake(noSize).FileAt(One,Pink).FileAt(Two,morePixels,"image/webp"),
+                new Dictionary<string,byte[]> { {"001.webp",morePixels} });
+            var ladder = Post(new { uri="a", url_list=new[]{One}, video=new {
+                playAddr=new[]{new{src=Clip}}, playApi="https://www.douyin.com/play/?file_id=112233445566778899",
+                bitRateList=new[]{
+                    new { fileId="112233445566778899", width=160, height=288, bitRate=500, dataSize=999,
+                        playAddr=new[]{new{src=Clip},new{src="https://test.douyinvod.com/backup.mp4"}} },
+                    new { fileId="998877665544332211", width=160, height=288, bitRate=500, dataSize=999,
+                        playAddr=new[]{new{src=Movie}} }
+                }} });
+            Run("separate files with matching advertised metrics compete while mirrors are skipped", GalleryMode.All,
+                new Fake(ladder).FileAt(One,Pink).FileAt(Clip,mp4,"video/mp4").FileAt(Movie,mov,"video/quicktime"),
+                new Dictionary<string,byte[]> { {"001.png",Pink}, {"001.mov",mov} },
+                expectedQuality:new[]{"已核对 2 个版本"});
+            var hdBroken = Post(new {uri="a", url_list=new[]{One}, video=new {
+                originalPlayAddr=new {width=1920,height=1080, url_list=new[]{Movie}},
+                play_addr=Clip }});
+            Run("unavailable HD live clip falls back to a validated stream", GalleryMode.All,
+                new Fake(hdBroken).FileAt(One,Pink).FileAt(Clip,mp4,"video/mp4").FileAt(Movie,ErrorPage),
+                new Dictionary<string,byte[]> { {"001.png",Pink}, {"001.mp4",mp4} },
+                expectedQuality:new[]{"部分候选不可用","保存 160×288"});
             Run("desktop unavailable does not claim no live photos", GalleryMode.All,
                 new RenderFake(normal, null).FileAt(One, Pink).FileAt(Two, Orange), pictures, unverified:true);
             Run("desktop unavailable, videos hinted, still images retained", GalleryMode.All,

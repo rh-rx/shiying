@@ -67,13 +67,19 @@ internal static class Mp4Tests
             var extended = Cat(Big(1), Ascii("mdat"), Big(0), Big(36), new byte[20]);
             Test("ordinary", true, ftyp, moov, mdat);
             Check(Mp4.Resolution(scratch) == "", "missing tkhd");
+            int width, height;
+            Check(!Mp4.TryDimensions(scratch, out width, out height) && width == 0 && height == 0, "missing dimensions");
             Check(Mp4.Resolution(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "sample.mp4")) == "160×288", "sample size");
             for (int turn = 0; turn < 4; turn++)
             {
                 var tracks = Box("moov", SizedTrack("soun", 0, 0, 320, 240), SizedTrack("vide", turn % 2, turn, 1920, 1080));
                 Test("sized track " + turn, true, ftyp, tracks, mdat);
                 Check(Mp4.Resolution(scratch) == (turn % 2 == 0 ? "1920×1080" : "1080×1920"), "turn " + turn);
+                Check(Mp4.TryDimensions(scratch, out width, out height) && width == (turn % 2 == 0 ? 1920 : 1080)
+                    && height == (turn % 2 == 0 ? 1080 : 1920), "numeric dimensions " + turn);
             }
+            Test("sized QuickTime", false, Box("ftyp", Ascii("qt  "), Big(0)), Box("moov", SizedTrack("vide", 1, 3, 960, 720)), mdat);
+            Check(Mp4.TryDimensions(scratch, out width, out height) && width == 720 && height == 960, "rotation in MOV");
             Test("unknown header version", true, ftyp, Box("moov", SizedTrack("vide", 2, 0, 620, 450)), mdat);
             Check(Mp4.Resolution(scratch) == "", "unknown header version size");
             Test("zero dimension", true, ftyp, Box("moov", SizedTrack("vide", 0, 0, 0, 1080)), mdat);
