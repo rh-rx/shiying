@@ -1,0 +1,678 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using Map = System.Collections.Generic.IDictionary<string, object>;
+
+namespace ClipSave
+{
+    internal sealed class PhotoInfo
+    {
+        public List<string> Images = new List<string>();
+        public List<string> Motion = new List<string>();
+        public bool IsLive;
+        public bool Original;
+        public bool Restricted, MotionRestricted;
+        public string Key = "";
+        public int Width, Height; // Still image dimensions, not the motion clip's.
+
+        // A null value means that the key is ambiguous within this sequence.
+        static Dictionary<string, PhotoInfo> Index(List<PhotoInfo> items)
+        {
+            var index = new Dictionary<string, PhotoInfo>(StringComparer.Ordinal);
+            foreach (var photo in items)
+                if (!String.IsNullOrEmpty(photo.Key))
+                    index[photo.Key] = index.ContainsKey(photo.Key) ? null : photo;
+            return index;
+        }
+
+        internal static List<PhotoInfo> Merge(List<PhotoInfo> main, List<PhotoInfo> detail)
+        {
+            var target = detail.Count > main.Count ? detail : main;
+            var extra = detail.Count > main.Count ? main : detail;
+            if (extra.Count == 0) return target;
+            var left = Index(target);
+            var right = Index(extra);
+            var combined = new List<PhotoInfo>(target.Count);
+            for (int i = 0; i < target.Count; ++i)
+            {
+                var a = target[i];
+                var same = i < extra.Count ? extra[i] : null;
+                PhotoInfo b = null;
+                if (!String.IsNullOrEmpty(a.Key))
+                {
+                    // The same slot takes precedence even for repeated copies of a picture.
+                    if (same != null && a.Key == same.Key) b = same;
+                    else if (left[a.Key] != null) right.TryGetValue(a.Key, out b);
+                }
+                // A position-only match must never consume a slide identified elsewhere.
+                if (b == null && target.Count == extra.Count &&
+                    (String.IsNullOrEmpty(a.Key) || !right.ContainsKey(a.Key)) &&
+                    (String.IsNullOrEmpty(same.Key) || !left.ContainsKey(same.Key)) &&
+                    (String.IsNullOrEmpty(a.Key) || String.IsNullOrEmpty(same.Key))) b = same;
+                if (b == null) { combined.Add(a); continue; }
+                var p = new PhotoInfo {
+                    Key = String.IsNullOrEmpty(a.Key) ? b.Key : a.Key,
+                    IsLive = a.IsLive || b.IsLive,
+                    Restricted = a.Restricted || b.Restricted,
+                    MotionRestricted = a.MotionRestricted || b.MotionRestricted
+                };
+                if (!p.Restricted)
+                {
+                    bool preferB = b.Images.Count > 0 && (a.Images.Count == 0 ||
+                        (a.Original != b.Original ? b.Original : (long)b.Width * b.Height > (long)a.Width * a.Height));
+                    var best = preferB ? b : a;
+                    p.Original = best.Original;
+                    p.Width = best.Width;
+                    p.Height = best.Height;
+                    p.Images = best.Images.Concat((preferB ? a : b).Images).Distinct().ToList();
+                    if (!p.MotionRestricted) p.Motion = a.Motion.Concat(b.Motion).Distinct()
+                        .OrderBy(Playback.Generated).ToList();
+                }
+                combined.Add(p);
+            }
+            return combined;
+        }
+    }
+
+    internal sealed class VideoInfo
+    {
+        public string Title = "";
+        public List<string> Urls = new List<string>();
+        public bool IsGallery;
+        public List<PhotoInfo> Photos = new List<PhotoInfo>();
+        public bool Unavailable, HasWatermark;
+        public int Width, Height;
+
+        public void Size(int width, int height)
+        {
+            if (width > 0 && height > 0 && width <= 32768 && height <= 32768 && width * height > Width * Height)
+            { Width = width; Height = height; }
+        }
+    }
+
+    internal static class Playback
+    {
+        static readonly Regex Brand = new Regex(
+            @"(?:^|[/_.:~-])(?:playwm|play_wm|playwatermark|watermark|watermarked|with_logo|with_watermark|downloadwm|wm)(?:[/_.:~-]|$)|-water(?:-v[0-9]+)?:",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+        static readonly Regex MarkFlag = new Regex(
+            @"(?:[?&])(?:wm|water_?mark|has_?water_?mark|is_?water_?mark(?:ed)?|with_?water_?mark|with_?logo|logo_type|is_?wm|is_?download)=(?!(?:0|false|none|off)(?:&|$))[^&]+|[?&](?:format|type|source)=(?:playwm|watermark)(?:&|$)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+
+        public static bool Marked(Uri uri)
+        {
+            return Brand.IsMatch(Uri.UnescapeDataString(uri.AbsolutePath))
+                || MarkFlag.IsMatch(Uri.UnescapeDataString(uri.Query));
+        }
+
+        public static string PublicStream(string key)
+        {
+            // The public player uses the media identifier of the selected item.
+            // Never copy signatures, session parameters or redirects from a download URL.
+            if (String.IsNullOrEmpty(key) || !Regex.IsMatch(key, @"\Av[A-Za-z0-9_-]{15,63}\z")) return null;
+            return "https://aweme.snssdk.com/aweme/v1/play/?video_id=" + key + "&ratio=default&line=0";
+        }
+
+        internal static bool Generated(string url)
+        {
+            return url.StartsWith("https://aweme.snssdk.com/aweme/v1/play/?video_id=", StringComparison.Ordinal)
+                && url.EndsWith("&ratio=default&line=0", StringComparison.Ordinal);
+        }
+    }
+
+    // Only consume data, never evaluate script. A URL belongs to a video only
+    // when its containing record identifies that exact work.
+    internal static class PageParser
+    {
+        const int Limit = 8 * 1024 * 1024;
+        static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(400);
+        static readonly Regex Push = new Regex(@"\b__pace_f\s*\.\s*push\s*\(\s*", RegexOptions.CultureInvariant, Timeout);
+        static readonly Regex Record = new Regex(@"(?:\A|[\r\n])[0-9a-fA-F]+:\s*(?=[\[{]|%7[bB]|%5[bB])", RegexOptions.CultureInvariant, Timeout);
+        static readonly Regex Markers = new Regex(
+            @"(?:_ROUTER_DATA|__INITIAL_STATE__|_SSR_HYDRATED_DATA|__NEXT_DATA__)\s*=\s*|""(?:videoInfoRes|noteInfoRes|slidesInfoRes|videoDetail|noteDetail|awemeDetail|aweme_detail)""\s*:\s*",
+            RegexOptions.CultureInvariant, Timeout);
+        static readonly Regex NotVideo = new Regex(
+            @"\.(?:mp3|aac|m4a|opus|ogg|flac|wav|jpg|jpeg|png|webp|gif|avif|heic|heif|svg|m3u8|mpd|m4s|webm|flv)(?:[?#]|$)|[?&](?:(?:mime_type|mime|type|media_type|format)=(?:audio|music|image|dash|hls)|(?:is_dash|audio_only)=1\b)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
+        static readonly Regex NotImage = new Regex(
+            @"\.(?:mp3|aac|m4a|opus|mp4|mov|m3u8|mpd|m4s|webm|flv|html?|svg)(?:[?#]|$)|[?&](?:mime_type|mime|type|media_type|format)=(?:audio|music|video|dash|hls)|/aweme/v1/play/",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
+        static readonly Regex Meta = new Regex(@"<meta\b[^>]{1,16384}>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
+        static readonly Regex Attr = new Regex(@"\s+(property|name|content)\s*=\s*(?:""([^""]*)""|'([^']*)')", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
+
+        public static VideoInfo Parse(string htmlOrJson, string id)
+        {
+            var result = new VideoInfo();
+            if (String.IsNullOrWhiteSpace(htmlOrJson) || htmlOrJson.Length > Limit ||
+                String.IsNullOrEmpty(id) || !Regex.IsMatch(id, @"\A[0-9]{1,24}\z")) return result;
+            var reader = new Reader(id, result);
+            string text = htmlOrJson.TrimStart('\uFEFF', ' ', '\n', '\r', '\t');
+            try
+            {
+                if (text.StartsWith("<", StringComparison.Ordinal))
+                {
+                    int pos = 0, start;
+                    while ((start = text.IndexOf("<script", pos, StringComparison.OrdinalIgnoreCase)) >= 0)
+                    {
+                        start = text.IndexOf('>', start) + 1;
+                        if (start == 0) break;
+                        int end = text.IndexOf("</script", start, StringComparison.OrdinalIgnoreCase);
+                        if (end < 0) break;
+                        reader.Script(text.Substring(start, end - start));
+                        pos = end + 8;
+                    }
+                }
+                else reader.Script(text);
+                reader.FinishChunks();
+                if (text.StartsWith("<", StringComparison.Ordinal) && !result.IsGallery && !result.Unavailable && result.Urls.Count == 0)
+                    reader.OpenGraph(text);
+            }
+            catch (RegexMatchTimeoutException) { }
+            if (result.Unavailable) { result.Urls.Clear(); result.Photos.Clear(); }
+            else if (result.IsGallery) { result.Urls.Clear(); result.Width = result.Height = 0; }
+            else reader.Sort();
+            return result;
+        }
+
+        sealed class Reader
+        {
+            readonly string id;
+            readonly VideoInfo result;
+            readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = Limit, RecursionLimit = 72 };
+            readonly Regex videoUrl;
+            readonly StringBuilder chunks = new StringBuilder();
+            sealed class Quality
+            {
+                public bool Native;
+                public int Width, Height;
+                public long Pixels, BitRate, Bytes;
+            }
+            readonly Dictionary<string, Quality> qualities = new Dictionary<string, Quality>(StringComparer.Ordinal);
+
+            public void Sort(bool motion = false)
+            {
+                result.Urls = result.Urls.OrderBy(url => motion && Playback.Generated(url))
+                    .ThenByDescending(url => qualities[url].Native)
+                    .ThenByDescending(url => qualities[url].Pixels)
+                    .ThenByDescending(url => qualities[url].BitRate)
+                    .ThenByDescending(url => qualities[url].Bytes).ToList();
+                long highest = result.Urls.Count == 0 ? 0 : result.Urls.Max(url => qualities[url].Pixels);
+                if (highest > 0)
+                {
+                    if (!motion) result.Urls.RemoveAll(url => !qualities[url].Native && qualities[url].Pixels < highest);
+                    var top = result.Urls.Select(url => qualities[url]).First(q => q.Pixels == highest);
+                    result.Size(top.Width, top.Height);
+                }
+            }
+            int budget = 4 * Limit;
+            public Reader(string id, VideoInfo result)
+            {
+                this.id = id;
+                this.result = result;
+                videoUrl = new Regex(@"(?:/video/|[?&](?:modal_id|aweme_id|item_id)=)" + id + @"(?:[/?&#]|$)", RegexOptions.CultureInvariant, Timeout);
+            }
+
+            // Extract a single JSON value without accepting surrounding JS.
+            // Braces in captions and escaped quotes cannot break the boundary.
+            object ReadValue(string text, int start)
+            {
+                if (start >= text.Length || (text[start] != '{' && text[start] != '[')) return null;
+                bool quoted = false;
+                int depth = 0;
+                for (int i = start; i < text.Length && --budget > 0; ++i)
+                {
+                    char c = text[i];
+                    if (quoted && c == '\\') { ++i; continue; }
+                    if (c == '"') quoted = !quoted;
+                    if (quoted) continue;
+                    if (c == '{' || c == '[') ++depth;
+                    if ((c == '}' || c == ']') && --depth == 0)
+                    {
+                        try { return json.DeserializeObject(text.Substring(start, i - start + 1)); }
+                        catch (ArgumentException) { }
+                        catch (InvalidOperationException) { }
+                        catch (FormatException) { }
+                        catch (OverflowException) { }
+                        return null;
+                    }
+                }
+                return null;
+            }
+
+            public void Script(string script)
+            {
+                if (budget <= 0) return;
+                // React may split a single JSON record at any byte boundary. Read
+                // each JS string as data and join in page order before matching IDs.
+                if (script.Contains("__pace_f"))
+                {
+                    foreach (Match m in Push.Matches(script))
+                    {
+                        var chunk = ReadValue(script, m.Index + m.Length) as IList;
+                        if (chunk == null || chunk.Count < 2 || !(chunk[1] is string) ||
+                            Convert.ToString(chunk[0], CultureInfo.InvariantCulture) != "1") continue;
+                        var body = (string)chunk[1];
+                        if (chunks.Length + body.Length <= Limit) chunks.Append(body);
+                    }
+                }
+                if (script.IndexOf(id, StringComparison.Ordinal) < 0) return;
+                string text = script.TrimStart();
+                if (text.StartsWith("%7B", StringComparison.OrdinalIgnoreCase) || text.StartsWith("%5B", StringComparison.OrdinalIgnoreCase))
+                    text = WebUtility.UrlDecode(text).TrimStart();
+                object value = ReadValue(text, 0);
+                if (value != null) { Walk(value); return; }
+                Scan(text);
+            }
+
+            public void FinishChunks()
+            {
+                if (chunks.Length == 0) return;
+                string text = chunks.ToString();
+                if (!text.Contains(id)) return;
+                Match m = Record.Match(text);
+                if (!m.Success)
+                {
+                    if (text.Contains("%22") && !text.Contains("\""))
+                        text = WebUtility.UrlDecode(text.Replace("+", "%2B"));
+                    Walk(ReadValue(text.TrimStart(), 0));
+                    return;
+                }
+                // A single stream contains several records. Read balanced values,
+                // so whitespace or line breaks inside each record are harmless.
+                while (m.Success && budget > 0)
+                {
+                    int start = m.Index + m.Length;
+                    m = m.NextMatch();
+                    int length = (m.Success ? m.Index : text.Length) - start;
+                    if (text.IndexOf(id, start, length, StringComparison.Ordinal) < 0) continue;
+                    if (text[start] == '%')
+                    {
+                        string decoded = WebUtility.UrlDecode(text.Substring(start, length).Replace("+", "%2B"));
+                        Walk(ReadValue(decoded, 0));
+                    }
+                    else Walk(ReadValue(text, start));
+                }
+            }
+
+            void Scan(string text)
+            {
+                foreach (Match m in Markers.Matches(text))
+                {
+                    if (budget <= 0) break;
+                    Walk(ReadValue(text, m.Index + m.Length));
+                }
+            }
+
+            static object Get(Map obj, params string[] keys)
+            {
+                if (obj == null) return null;
+                object v;
+                foreach (string key in keys)
+                    if (obj.TryGetValue(key, out v) && v != null) return v;
+                return null;
+            }
+
+            static string Str(Map obj, params string[] keys)
+            {
+                return Convert.ToString(Get(obj, keys), CultureInfo.InvariantCulture);
+            }
+
+            static long Num(Map obj, params string[] keys)
+            {
+                long value;
+                return Int64.TryParse(Str(obj, keys), out value) && value > 0 ? value : 0;
+            }
+
+            static bool Flag(Map obj, params string[] names)
+            {
+                foreach (string name in names)
+                {
+                    string value = Str(obj, name);
+                    if (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                return false;
+            }
+
+            static bool Blocked(Map obj)
+            {
+                if (obj == null) return false;
+                // A disabled export button is distinct from a restriction on public playback.
+                if (Flag(obj, "is_private", "is_delete", "is_prohibited", "isPrivate", "isDelete", "isProhibited",
+                    "is_encrypted", "isEncrypted", "is_drm", "isDrm", "need_login", "needLogin", "is_pay", "isPay",
+                    "is_preview", "isPreview", "is_paid_content", "isPaidContent", "is_friend_only", "isFriendOnly")) return true;
+                if (Num(obj, "private_status", "privateStatus") > 0) return true;
+                foreach (string key in new[] { "allow_play", "allowPlay", "can_play", "canPlay", "is_public", "isPublic" })
+                {
+                    string flag = Str(obj, key);
+                    if (flag == "0" || flag.Equals("false", StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                return false;
+            }
+
+            static bool ErrorStatus(Map obj)
+            {
+                string value = Str(obj, "statusCode", "status_code");
+                return value.Length > 0 && value != "0" && value != "$undefined";
+            }
+
+            static bool NotVideoType(Map obj)
+            {
+                if (obj == null) return false;
+                string mime = Str(obj, "mime_type", "mimeType", "content_type", "contentType", "type").ToLowerInvariant();
+                return Flag(obj, "is_audio", "isAudio", "audio_only", "audioOnly") ||
+                    mime.StartsWith("audio", StringComparison.Ordinal) || mime.StartsWith("image", StringComparison.Ordinal) ||
+                    mime == "music" || mime == "mp3" || mime == "m4a";
+            }
+
+            void Walk(object value)
+            {
+                if (result.Unavailable) return;
+                var array = value as IList;
+                if (array != null) { foreach (var entry in array) Walk(entry); return; }
+                var obj = value as Map;
+                if (obj == null) return;
+                var aweme = Get(obj, "aweme") as Map;
+                var detail = Get(aweme, "detail") as Map;
+                if (detail != null)
+                {
+                    string owner = Str(obj, "aweme_id", "awemeId");
+                    if ((owner.Length != 0 && owner != id) || Str(detail, "aweme_id", "awemeId") != id) return;
+                    if (Blocked(obj) || Blocked(aweme) || Blocked(Get(aweme, "status") as Map) ||
+                        Blocked(Get(obj, "status") as Map) || ErrorStatus(aweme) || ErrorStatus(obj))
+                    { result.Unavailable = true; return; }
+                    Walk(detail);
+                    return;
+                }
+                bool matchedPost = Str(obj, "aweme_id", "awemeId", "itemId", "item_id") == id;
+                if (matchedPost || (Get(obj, "aweme_id", "awemeId", "itemId", "item_id") == null && Str(obj, "id") == id))
+                {
+                    var video = Get(obj, "video") as Map;
+                    string type = Str(obj, "aweme_type", "awemeType");
+                    var images = ImageList(obj);
+                    bool gallery = type == "68" || type == "150" || images != null;
+                    if (gallery && !matchedPost) return;
+                    if (Blocked(obj) || Blocked(video) || Blocked(Get(obj, "status") as Map) ||
+                        Blocked(Get(obj, "video_control", "videoControl") as Map) ||
+                        Blocked(Get(obj, "aweme_control", "awemeControl") as Map))
+                    { result.Unavailable = true; return; }
+                    if (result.Title.Length == 0 && (gallery || video != null))
+                        result.Title = Str(obj, "desc", "caption", "title").Trim();
+                    if (gallery)
+                    {
+                        // Top-level video can be music or an auto-generated slideshow.
+                        result.IsGallery = true;
+                        if (images != null) Gallery(images);
+                        return;
+                    }
+                    if (video != null && !result.IsGallery) Video(video);
+                }
+                else if (Str(obj, "@type") == "VideoObject" &&
+                    (Str(obj, "identifier") == id || videoUrl.IsMatch(Str(obj, "url", "@id", "mainEntityOfPage", "embedUrl"))))
+                {
+                    if (result.Title.Length == 0) result.Title = Str(obj, "name", "headline", "description").Trim();
+                    Add(Get(obj, "contentUrl", "contentURL"));
+                }
+                foreach (var pair in obj) Walk(pair.Value);
+            }
+
+            void Video(Map video, bool motion = false)
+            {
+                if (Blocked(video) || Flag(video, "is_dash", "isDash") || NotVideoType(video)) return;
+                result.Size((int)Math.Min(32769, Num(video, "width")), (int)Math.Min(32769, Num(video, "height")));
+                object play = Get(video, "play_addr", "playAddr");
+                var media = play as Map;
+                string streamKey = Str(media, "uri");
+                if (streamKey.Length == 0) streamKey = Str(video, "video_id", "videoId");
+                if (Watermark(video)) { result.HasWatermark = true; return; }
+                if (Get(video, "download_addr", "downloadAddr", "downloadUrl", "download_url") != null)
+                    result.HasWatermark = true;
+                // Prefer an explicit original playback object if one is public.
+                // Keep the same format, watermark and privacy checks as play_addr.
+                foreach (string key in new[] { "original_play_addr", "originalPlayAddr", "origin_play_addr", "originPlayAddr" })
+                    Add(Get(video, key), new Quality { Native = true });
+                if (!Watermark(media) && !Blocked(media) && !NotVideoType(media))
+                {
+                    string source = Playback.PublicStream(streamKey);
+                    if (source != null) Add(source, new Quality { Native = true });
+                }
+                Add(play, motion ? Rank(video, null) : null);
+                var rates = Get(video, "bit_rate", "bitRateList", "bitRate") as IList;
+                if (rates != null)
+                    foreach (var rate in rates)
+                    {
+                        var r = rate as Map;
+                        string f = Str(r, "format");
+                        if (Watermark(r)) { result.HasWatermark = true; continue; }
+                        if (Blocked(r) || Flag(r, "is_dash", "isDash") || NotVideoType(r)) continue;
+                        if (f.Length == 0 || f.Equals("mp4", StringComparison.OrdinalIgnoreCase) || f.Equals("mov", StringComparison.OrdinalIgnoreCase))
+                            Add(Get(r, "play_addr", "playAddr"), Rank(r, null));
+                    }
+                Add(Get(video, "play_addr_h264", "playAddrH264"));
+                Add(Get(video, "play_api", "playApi"));
+                Add(Get(video, "play_addr_265", "playAddrH265"));
+            }
+
+            static IList ImageList(Map obj)
+            {
+                var nested = Get(obj, "image_post_info", "imagePostInfo", "image_data", "imageData") as Map;
+                foreach (var group in new[] { obj, nested })
+                {
+                    if (group == null || (group != obj && Blocked(group))) continue;
+                    foreach (string name in new[] { "images", "image_infos", "imageInfos", "image_list", "imageList", "no_watermark_image_list", "noWatermarkImageList" })
+                    {
+                        var list = Get(group, name) as IList;
+                        if (list != null && list.Count > 0) return list;
+                    }
+                }
+                return null;
+            }
+
+            void Gallery(IList images)
+            {
+                // Preserve holes and duplicates to keep live clips aligned with the visible slide number.
+                // Reject an oversized array as a unit rather than silently truncating it.
+                if (images.Count > 4096) return;
+                var items = new List<PhotoInfo>();
+                foreach (object image in images)
+                {
+                    var photo = new PhotoInfo();
+                    items.Add(photo);
+                    var map = image as Map;
+                    if (image == null) continue;
+                    var stills = new Dictionary<string, Quality>(StringComparer.Ordinal);
+                    Image(image, new Quality(), photo, stills);
+                    if (photo.Restricted) { photo.Images.Clear(); continue; }
+                    photo.Images = photo.Images.OrderByDescending(u => stills[u].Native)
+                        .ThenByDescending(u => stills[u].Pixels).ThenByDescending(u => stills[u].Bytes).ToList();
+                    var best = photo.Images.Count > 0 ? stills[photo.Images[0]] : Rank(map, null);
+                    photo.Original = best.Native;
+                    photo.Width = best.Width;
+                    photo.Height = best.Height;
+                    if (map != null) Live(map, photo);
+                }
+                result.Photos = PhotoInfo.Merge(result.Photos, items);
+            }
+
+            static void Image(object data, Quality quality, PhotoInfo photo, Dictionary<string, Quality> ranks)
+            {
+                if (data == null || photo.Images.Count >= 48) return;
+                var array = data as IList;
+                if (array != null) { foreach (var item in array) Image(item, quality, photo, ranks); return; }
+                var obj = data as Map;
+                if (obj != null)
+                {
+                    if (photo.Key.Length == 0)
+                    {
+                        string key = Str(obj, "uri", "image_uri", "imageUri", "image_id", "imageId", "id").Trim();
+                        if (key.Length <= 1024 && !key.Contains("://") && !key.Contains("?")) photo.Key = key;
+                    }
+                    if (Blocked(obj) || Blocked(Get(obj, "status") as Map)) { photo.Restricted = true; return; }
+                    if (Watermark(obj)) return;
+                    var rank = Rank(obj, quality);
+                    foreach (string name in new[] { "original", "origin", "original_image", "originalImage", "origin_image", "originImage",
+                        "origin_url_list", "originUrlList", "original_url_list", "originalUrlList", "original_url", "originalUrl",
+                        "origin_url", "originUrl", "origin_image_url", "originImageUrl", "original_image_url", "originalImageUrl" })
+                    {
+                        object raw = Get(obj, name);
+                        if (raw == null) continue;
+                        var native = Rank(obj, rank);
+                        native.Native = true;
+                        Image(raw, native, photo, ranks);
+                    }
+                    foreach (string name in new[] { "url_list", "urlList", "image_url_list", "imageUrlList", "url", "src",
+                        "image_url", "imageUrl", "image", "display_image", "displayImage" })
+                        Image(Get(obj, name), rank, photo, ranks);
+                    return;
+                }
+                string url = data as string;
+                if (String.IsNullOrWhiteSpace(url) || url.Length > 16384) return;
+                url = url.Trim();
+                if (url.StartsWith("//", StringComparison.Ordinal)) url = "https:" + url;
+                Uri uri;
+                if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || (uri.Scheme != "https" && uri.Scheme != "http") ||
+                    !String.IsNullOrEmpty(uri.UserInfo) || NotImage.IsMatch(url) || Playback.Marked(uri)) return;
+                if (photo.Key.Length == 0)
+                {
+                    string path = uri.AbsolutePath.TrimStart('/');
+                    int tpl = path.IndexOf("~tplv-", StringComparison.OrdinalIgnoreCase);
+                    if (tpl > 0 && tpl <= 1024) photo.Key = path.Substring(0, tpl);
+                }
+                if (ranks.ContainsKey(url)) return;
+                ranks.Add(url, quality);
+                photo.Images.Add(url);
+            }
+
+            void Live(Map image, PhotoInfo photo)
+            {
+                object video = Get(image, "video", "motion", "live_photo_video", "livePhotoVideo", "live_video", "liveVideo");
+                object meta = Get(image, "live_photo_info", "livePhotoInfo", "live_photo", "livePhoto");
+                object direct = Get(image, "live_photo_video_url", "livePhotoVideoUrl", "live_video_url", "liveVideoUrl");
+                string key = Str(image, "live_photo_video_id", "livePhotoVideoId", "live_video_id", "liveVideoId");
+                var live = meta as Map;
+                if (video == null) video = Get(live, "video", "motion", "live_photo_video", "livePhotoVideo");
+                var motion = video as Map;
+                var dims = Get(image, "resolution_log_param", "resolutionLogParam") as Map;
+                photo.MotionRestricted = RestrictedClip(live) || RestrictedClip(motion) || RestrictedClip(direct as Map);
+                photo.IsLive = Flag(image, "is_live_photo", "isLivePhoto", "is_live", "isLive", "live_photo", "livePhoto") ||
+                    Num(image, "live_photo_type", "livePhotoType") > 0 || (key.Length > 0 && key != "0" && key != "$undefined") ||
+                    (Num(dims, "video_source_width", "videoSourceWidth") > 0 && Num(dims, "video_source_height", "videoSourceHeight") > 0) ||
+                    (Num(dims, "video_publish_width", "videoPublishWidth") > 0 && Num(dims, "video_publish_height", "videoPublishHeight") > 0) ||
+                    photo.MotionRestricted;
+                if (photo.MotionRestricted || NotVideoType(motion) || NotVideoType(live) ||
+                    (live == null && video == null && direct == null && key.Length == 0)) return;
+                var data = new VideoInfo();
+                var clip = new Reader(id, data);
+                if (motion != null)
+                {
+                    clip.Video(motion, true);
+                    clip.Add(motion);
+                    if (!Watermark(motion)) clip.Add(Get(motion, "play_url", "playUrl", "video_url", "videoUrl"));
+                    if (key.Length == 0) key = Str(motion, "live_photo_video_id", "livePhotoVideoId", "uri");
+                }
+                else clip.Add(video);
+                if (live != null)
+                {
+                    clip.Video(live, true);
+                    if (key.Length == 0) key = Str(live, "live_photo_video_id", "livePhotoVideoId", "video_id", "videoId");
+                    if (!Watermark(live)) clip.Add(Get(live, "video_url", "videoUrl", "play_url", "playUrl"));
+                }
+                clip.Add(direct);
+                if (!Watermark(motion) && !Watermark(live))
+                    clip.Add(Playback.PublicStream(key), new Quality { Native = true });
+                clip.Sort(true);
+                photo.Motion = data.Urls;
+                photo.IsLive |= photo.Motion.Count != 0;
+            }
+
+            static bool RestrictedClip(Map obj)
+            {
+                return obj != null && (Blocked(obj) || Blocked(Get(obj, "status") as Map) ||
+                    Blocked(Get(obj, "play_addr", "playAddr") as Map) ||
+                    Blocked(Get(obj, "play_url", "playUrl", "video_url", "videoUrl") as Map) ||
+                    Blocked(Get(obj, "video_control", "videoControl") as Map));
+            }
+
+            static bool Watermark(Map obj)
+            {
+                return obj != null && Flag(obj, "watermark", "water_mark", "is_watermark", "has_watermark",
+                    "isWatermark", "hasWatermark", "has_water_mark", "is_water_mark", "with_watermark",
+                    "withWatermark", "is_watermarked", "isWatermarked", "is_wm");
+            }
+
+            static Quality Rank(Map map, Quality parent)
+            {
+                var q = parent ?? new Quality();
+                long w = Num(map, "width"), h = Num(map, "height");
+                long rate = Num(map, "bit_rate", "bitRate", "bitrate");
+                long bytes = Num(map, "data_size", "dataSize", "size");
+                bool valid = w > 0 && h > 0 && w <= 32768 && h <= 32768;
+                return new Quality {
+                    Native = q.Native || Flag(map, "is_original", "isOriginal"),
+                    Width = valid ? (int)w : q.Width, Height = valid ? (int)h : q.Height,
+                    Pixels = valid ? w * h : q.Pixels,
+                    BitRate = rate > 0 ? rate : q.BitRate,
+                    Bytes = bytes > 0 ? bytes : q.Bytes
+                };
+            }
+
+            void Add(object data, Quality quality = null)
+            {
+                if (data == null || result.Urls.Count >= 128) return;
+                var array = data as IList;
+                if (array != null) { foreach (var entry in array) Add(entry, quality); return; }
+                var map = data as Map;
+                if (map != null)
+                {
+                    if (Watermark(map)) { result.HasWatermark = true; return; }
+                    if (Blocked(map) || Flag(map, "is_dash", "isDash") || NotVideoType(map)) return;
+                    Add(Get(map, "url_list", "urlList", "src", "url"), Rank(map, quality));
+                    return;
+                }
+                string url = data as string;
+                if (String.IsNullOrWhiteSpace(url) || url.Length > 16384) return;
+                url = url.Trim();
+                if (url.StartsWith("//", StringComparison.Ordinal)) url = "https:" + url;
+                Uri uri;
+                if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || (uri.Scheme != "https" && uri.Scheme != "http")
+                    || !String.IsNullOrEmpty(uri.UserInfo) || NotVideo.IsMatch(url)) return;
+                if (Playback.Marked(uri)) { result.HasWatermark = true; return; }
+                var q = quality ?? new Quality();
+                Quality prior;
+                if (qualities.TryGetValue(url, out prior))
+                {
+                    if (prior.Native || (!q.Native && prior.Pixels >= q.Pixels && prior.BitRate >= q.BitRate)) return;
+                }
+                else result.Urls.Add(url);
+                qualities[url] = q;
+            }
+
+            public void OpenGraph(string text)
+            {
+                string page = "", title = "";
+                var links = new List<string>();
+                foreach (Match tag in Meta.Matches(text))
+                {
+                    string prop = "", value = "";
+                    foreach (Match match in Attr.Matches(tag.Value))
+                    {
+                        string v = WebUtility.HtmlDecode(match.Groups[2].Value + match.Groups[3].Value);
+                        if (match.Groups[1].Value.Equals("content", StringComparison.OrdinalIgnoreCase)) value = v;
+                        else prop = v.ToLowerInvariant();
+                    }
+                    if (prop == "og:url") page = value;
+                    if (prop == "og:title") title = value.Trim();
+                    if (prop == "og:video" || prop == "og:video:url" || prop == "og:video:secure_url") links.Add(value);
+                }
+                if (!videoUrl.IsMatch(page)) return;
+                if (result.Title.Length == 0) result.Title = title;
+                Add(links);
+            }
+        }
+    }
+}
