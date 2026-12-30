@@ -11,17 +11,22 @@ namespace ClipSave
 {
     internal sealed partial class Downloader
     {
+        // Independent of PreserveSource so a compatible album never requires
+        // remuxing the live clips or a standalone video.
+        internal bool CleanImages { get; set; }
         internal string QualityReport { get; private set; }
         internal string QualitySummary { get; private set; }
         readonly List<string> qualityLines = new List<string>();
         int smaller, unknown, failedQuality;
         bool qualityPageMissing;
+        string reviewNote;
 
         void ResetQuality()
         {
             qualityLines.Clear();
             smaller = unknown = failedQuality = 0;
             qualityPageMissing = false;
+            reviewNote = ReviewWithLogin ? "未取得可逐张匹配的公开图文，已跳过登录复查。" : null;
             QualityReport = QualitySummary = "";
         }
 
@@ -35,8 +40,10 @@ namespace ClipSave
             report.AppendLine("宽 × 高（像素）　来源取自平台记录，保存值取自文件。");
             report.AppendLine("尺寸相同也可能经过平台压缩，无法据此确认作者原件。");
             if (qualityPageMissing) report.AppendLine("网页版信息不全，已在可用版本中选择。");
+            if (reviewNote != null) report.AppendLine(reviewNote);
             if (MotionUnverified) report.AppendLine("未能核实所有实况片段。");
-            if (!PreserveSource) report.AppendLine("使用兼容格式，部分图片可能经过转换。");
+            if (CleanImages) report.AppendLine("同尺寸优先保存平台提供的 JPEG 或 PNG，动图保留动画。");
+            else if (!PreserveSource) report.AppendLine("使用兼容格式，部分图片可能经过转换。");
             foreach (string line in qualityLines) report.AppendLine().AppendLine(line);
             QualityReport = report.ToString().TrimEnd();
         }
@@ -68,6 +75,10 @@ namespace ClipSave
                 status = "与来源尺寸一致。";
             else status = "与来源尺寸不同。";
             string kind = motion ? "实况片段" : item.Embedded ? "图片（内嵌实况）" : "图片";
+            if (CleanImages && !motion)
+                status += item.Converted == null ? " 拾映直接保存了平台文件。" :
+                    " 已从 " + item.SourceExtension.Substring(1).ToUpperInvariant() + " 转为 " +
+                    item.Extension.Substring(1).ToUpperInvariant() + "。";
             if (incomplete) { ++failedQuality; status += " 部分候选不可用。"; }
             qualityLines.Add(name + item.Extension + "　" + kind + "　已核对 " + checkedCount + " 个版本" +
                 Environment.NewLine + "来源 " + Dimensions(sw, sh, "未提供") + "　　保存 " +
@@ -85,12 +96,15 @@ namespace ClipSave
             public long Measured { get { return (long)Width * Height; } }
             public long Pixels { get { return Measured > 0 ? Measured : Declared; } }
 
-            public bool BetterThan(Asset previous, bool motion)
+            public bool BetterThan(Asset previous, bool motion, bool cleanImages)
             {
                 if (previous == null) return true;
                 if (Embedded != previous.Embedded) return Embedded;
                 if (Animated != previous.Animated) return Animated;
                 if (Pixels != previous.Pixels) return Pixels > previous.Pixels;
+                // An "original" label alone cannot justify converting a WebP
+                // when an equally large JPEG or PNG is ready to save.
+                if (cleanImages && !motion && DirectFormat != previous.DirectFormat) return DirectFormat;
                 if (Native != previous.Native) return Native;
                 if ((Measured > 0) != (previous.Measured > 0)) return Measured > 0;
                 if (motion)
@@ -140,8 +154,9 @@ namespace ClipSave
             return url.AbsoluteUri;
         }
 
-        bool PreferredFormat(string extension)
+        bool PreferredFormat(string extension, bool animated)
         {
+            if (CleanImages) return extension == ".jpg" || extension == ".png" || (animated && extension == ".gif");
             if (PreserveSource) return false;
             return (Format == ImageChoice.Jpeg && extension == ".jpg") ||
                 (Format == ImageChoice.Png && extension == ".png");
@@ -195,15 +210,18 @@ namespace ClipSave
                             next.Embedded = checkEmbedded && Mp4.HasEmbeddedMovie(path, end);
                             if (checkEmbedded && Mode == GalleryMode.Live && !next.Embedded)
                                 throw new InvalidDataException("未找到内嵌的实况片段。");
-                            next.DirectFormat = PreferredFormat(next.Extension);
+                            next.DirectFormat = PreferredFormat(next.Extension, next.Animated);
                         }
                         next.SourceExtension = next.Extension;
-                        if (!next.BetterThan(best, motion)) { checkedKeys.Add(key); contents.Add(hash); continue; }
-                        if (!motion && !PreserveSource)
+                        if (!next.BetterThan(best, motion, CleanImages)) { checkedKeys.Add(key); contents.Add(hash); continue; }
+                        if (!motion && (CleanImages ? !next.DirectFormat : !PreserveSource))
                         {
+                            if (next.Embedded)
+                                throw new InvalidDataException("转换会丢失内嵌实况，请选择原样保存。");
                             string output = TempName(folder);
                             next.Converted = output;
-                            next.Extension = ImageExport.Prepare(path, next.SourceExtension, output, Format, token);
+                            next.Extension = ImageExport.Prepare(path, next.SourceExtension, output,
+                                CleanImages ? ImageChoice.Auto : Format, token, CleanImages && !next.Animated);
                             if (next.Extension != ".jpg" && next.Extension != ".png" && next.Extension != ".gif")
                                 throw new InvalidDataException("该图片无法转换为 JPEG、PNG 或 GIF。");
                             if (next.Extension == next.SourceExtension) next.Converted = null;

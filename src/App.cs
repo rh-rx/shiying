@@ -14,10 +14,10 @@ using System.Windows.Markup;
 using System.Windows.Media;
 
 [assembly: AssemblyTitle("拾映 · 抖音作品保存")]
-[assembly: AssemblyDescription("按博主主页勾选作品，原样保存视频、图片和实况片段")]
+[assembly: AssemblyDescription("按博主主页勾选作品，保存视频、高清图片和实况片段")]
 [assembly: AssemblyProduct("拾映")]
-[assembly: AssemblyVersion("1.9.5.0")]
-[assembly: AssemblyFileVersion("1.9.5.0")]
+[assembly: AssemblyVersion("1.9.6.0")]
+[assembly: AssemblyFileVersion("1.9.6.0")]
 
 namespace ClipSave
 {
@@ -49,6 +49,7 @@ namespace ClipSave
         readonly Grid busy, qualityPage;
         readonly Button paste, clear, choose, save, cancel, qualityButton, copyQuality;
         readonly ComboBox qualityPosts;
+        readonly CheckBox sessionReview;
         readonly TextBox qualityReport;
         readonly ProgressBar progress;
         readonly FrameworkElement downloadIcon, notice;
@@ -88,6 +89,9 @@ namespace ClipSave
             qualityPage = Get<Grid>("QualityPage");
             qualityButton = Get<Button>("QualityButton");
             qualityPosts = Get<ComboBox>("QualityPosts");
+            sessionReview = Get<CheckBox>("SessionReview");
+            sessionReview.Checked += delegate { Reset(); };
+            sessionReview.Unchecked += delegate { Reset(); };
             qualityReport = Get<TextBox>("QualityReport");
             copyQuality = Get<Button>("CopyQuality");
             qualityButton.Click += delegate { ShowQuality(true); };
@@ -119,6 +123,7 @@ namespace ClipSave
                 try
                 {
                     bool changed=await Task.Run(()=>LoginStorage.Clear());
+                    sessionReview.IsChecked=false;
                     Info(changed?"已清除本机的拾映登录资料。":"此电脑上没有拾映保存的登录资料。",Success);
                 }
                 catch(UserError ex){Info(ex.Message,Error);}
@@ -144,19 +149,18 @@ namespace ClipSave
                 MessageBox.Show(Window, "复制抖音作品或博主主页链接，粘贴到拾映，点击「识别并保存」。\n\n"
                     + "博主主页　先显示作品列表。可按标题搜索，筛选视频或图文，勾选后点「下载所选」。全选只选中当前筛选结果。先预览前 15 条。点「加载更多」可直接选择全部或指定序号范围。\n\n"
                     + "作品清单　可粘贴多条完整的抖音作品网址，每行一条，也可导入 UTF-8 格式的 TXT 清单。仅下载勾选的条目。\n\n"
-                    + "原样保存　保留平台返回的媒体内容与格式，包括 WebP 图片和 MOV 视频。平台可能已转码，无法保证与作者上传前的文件一致。\n\n"
-                    + "兼容格式　普通视频保存为 MP4。遇到 MOV 时调用本机 FFmpeg 无损转封装，支持识别剪映自带版本。\n\n"
+                    + "推荐保存　静态图优先选高分辨率，同尺寸优先 JPEG 或 PNG。选中 WebP 时，静态图转 PNG，动图转 GIF。视频和实况片段保留平台格式。\n\n"
+                    + "原样保存　保留平台提供的格式，可能包含 WebP 图片和 MOV 视频。平台可能已转码，不能保证与作者上传的文件一致。\n\n"
+                    + "兼容格式　可指定 JPEG 或 PNG，透明图保留 PNG，动图保留动画。普通 MOV 视频通过本机 FFmpeg 无损转封装为 MP4。\n\n"
                     + "图文会打包成 ZIP，按作品顺序保留编号。图片和实况片段优先保存可用的高画质版本。保存后点「画质详情」核对来源和保存尺寸，批量下载可切换作品。\n"
                     + "全部　　保留所有图片及可用的实况片段。\n"
                     + "仅图片　只保存图片文件。\n"
                     + "仅实况　保存实况照片及其动态片段，跳过普通图片。\n\n"
-                    + "选择「兼容格式」后可设置图片格式。「自动」保留 JPEG、PNG 和 GIF，静态 WebP 转 PNG，动态 WebP 转 GIF。\n"
-                    + "也可指定 JPEG 或 PNG。JPEG 体积通常更小，透明图仍使用 PNG。动图保留动画。\n\n"
-                    + "独立的图片与实况片段使用相同编号，例如 002.webp 和 002.mp4。实况片段保留平台提供的格式。\n\n"
+                    + "独立的图片与实况片段使用相同编号，例如 002.jpg 和 002.mp4。实况片段保留平台提供的格式。\n\n"
                     + "只处理自己创作或已获授权的公开作品。若平台仅提供静态图，将无法取得实况片段。程序不会清除画面中原有的标识。\n\n"
-                    + "选择范围后，拾映会沿用本机登录状态在后台读取。只有抖音要求登录或验证时才会打开网页，完成后自动继续。共用电脑请在使用后点击右上角「清除登录」。\n"
-                    + "主页预览与图文画质核对使用单独的临时窗口。\n"
-                    + "Enter 识别　·　Esc 取消或返回", "使用帮助  ·  拾映 1.9.5", MessageBoxButton.OK, MessageBoxImage.Information);
+                    + "复查画质　默认不使用登录状态。勾选后，拾映用本机已保存的登录在后台核对公开图文和实况片段。抖音可能记录访问，画质不一定提高。登录不可用时按公开结果保存，不弹出登录窗口。\n\n"
+                    + "主页加载更多　选择范围后使用本机登录状态。抖音要求登录或验证时会打开网页。共用电脑请在使用后点击右上角「清除登录」。\n"
+                    + "Enter 识别　·　Esc 取消或返回", "使用帮助  ·  拾映 1.9.6", MessageBoxButton.OK, MessageBoxImage.Information);
             };
             foreach (string name in new[] { "All", "Images", "Live" })
                 Get<RadioButton>(name).Checked += delegate
@@ -166,7 +170,7 @@ namespace ClipSave
                         : mode == GalleryMode.Images ? "保留所有图片，跳过独立动态片段" : "图片和实况片段按相同编号配对";
                     Reset();
                 };
-            foreach (string name in new[] { "Original", "Compatible", "Auto", "Jpeg", "Png" })
+            foreach (string name in new[] { "Recommended", "Original", "Compatible", "Auto", "Jpeg", "Png" })
                 Get<RadioButton>(name).Checked += delegate
                 {
                     RefreshFormat();
@@ -227,15 +231,18 @@ namespace ClipSave
                 : Get<RadioButton>("Images").IsChecked == true ? GalleryMode.Images : GalleryMode.All;
         }
 
-        bool Original { get { return Get<RadioButton>("Original").IsChecked == true; } }
+        bool Recommended { get { return Get<RadioButton>("Recommended").IsChecked == true; } }
+        bool Compatible { get { return Get<RadioButton>("Compatible").IsChecked == true; } }
 
         void RefreshFormat()
         {
-            bool raw = Original;
-            Get<TextBlock>("SourceHelp").Text = raw ? "优先高画质，保留平台格式（含 MOV 和 WebP）" : "普通视频存为 MP4，图片按下方格式保存";
-            Get<StackPanel>("Formats").IsEnabled = !raw && operation == null;
+            Get<TextBlock>("SourceHelp").Text = Recommended ? "静态图存为 JPEG 或 PNG，视频保留平台格式" :
+                Compatible ? "普通视频存为 MP4，图片按下方格式保存" : "保留平台格式，可能包含 WebP 图片和 MOV 视频";
+            if (!Compatible) Get<RadioButton>("Auto").IsChecked = true;
+            Get<StackPanel>("Formats").IsEnabled = Compatible && operation == null;
             var format = SelectedFormat();
-            Get<TextBlock>("FormatHelp").Text = raw ? "切换到「兼容格式」后可设置" :
+            Get<TextBlock>("FormatHelp").Text = Recommended ? "优先高分辨率，同尺寸优先 JPEG 或 PNG" :
+                !Compatible ? "切换到「兼容格式」后可设置" :
                 format == ImageChoice.Jpeg ? "静态图高质量编码，透明图保留 PNG" :
                 format == ImageChoice.Png ? "静态图无损保存，适合文字和截图" : "静态 WebP 转 PNG，动图转 GIF";
         }
@@ -318,11 +325,12 @@ namespace ClipSave
         void SetBusy(bool active)
         {
             input.IsReadOnly = active;
+            sessionReview.IsEnabled = !active;
             Get<StackPanel>("Modes").IsEnabled = !active;
             Get<StackPanel>("Sources").IsEnabled = !active;
             Get<Button>("Import").IsEnabled = !active;
             Get<Button>("ClearLogin").IsEnabled = !active;
-            Get<StackPanel>("Formats").IsEnabled = !active && !Original;
+            Get<StackPanel>("Formats").IsEnabled = !active && Compatible;
             paste.IsEnabled = clear.IsEnabled = choose.IsEnabled = !active;
             save.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
             busy.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
@@ -405,7 +413,9 @@ namespace ClipSave
             {
                 var downloader = new Downloader(createTransport(), ((IProgress<Transfer>)updates).Report, cts.Token);
                 downloader.Mode = SelectedMode();
-                downloader.PreserveSource = Original;
+                downloader.PreserveSource = !Compatible;
+                downloader.CleanImages = Recommended;
+                downloader.ReviewWithLogin = sessionReview.IsChecked == true;
                 downloader.Format = SelectedFormat();
                 downloader.ConfirmAlternate = question => Window.Dispatcher.Invoke(() =>
                     !closing && !cts.IsCancellationRequested && MessageBox.Show(Window, question,
@@ -435,6 +445,7 @@ namespace ClipSave
                     };
                     Func<Downloader> create=()=>new Downloader(createTransport(),report,cts.Token){
                         Mode=downloader.Mode,Format=downloader.Format,PreserveSource=downloader.PreserveSource,
+                        CleanImages=downloader.CleanImages,ReviewWithLogin=downloader.ReviewWithLogin,
                         ConfirmAlternate=downloader.ConfirmAlternate
                     };
                     var result=await Task.Run(()=>Batch.Run(picker.Selection,directory,create,(n,total,post)=>{

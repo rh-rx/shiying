@@ -1,10 +1,10 @@
 [← 项目首页](../README.md)　·　[使用教程](guide.md)　·　[常见问题](guide.md#troubleshooting)
 
-# 拾映 1.9.5 界面图册
+# 拾映 1.9.6 界面图册
 
-以下 16 张截图来自 Windows 版拾映 1.9.5。演示使用虚构的博主、作品和路径，链接只用于展示。点击任意截图可以查看大图。
+以下 16 张截图和操作动图来自 Windows 版拾映 1.9.6。演示使用虚构的博主、作品和路径，链接只用于展示。点击任意截图可以查看大图。
 
-[下载完整截图包](https://github.com/rh-rx/shiying/releases/download/v1.9.5/Shiying-1.9.5-Screenshots.zip)　·　[主窗口与保存格式](#main)　·　[主页批量选择](#walkthrough)　·　[进度与结果](#results)
+[下载完整截图包](https://github.com/rh-rx/shiying/releases/download/v1.9.6/Shiying-1.9.6-Screenshots.zip)　·　[主窗口与保存格式](#main)　·　[主页批量选择](#walkthrough)　·　[进度与结果](#results)
 
 ## 查看画质详情
 
@@ -12,20 +12,20 @@
 | :---: | :---: |
 | [![点击画质详情](images/15-quality-result.png)](images/15-quality-result.png) | [![查看实况图和视频的尺寸](images/16-quality.png)](images/16-quality.png) |
 
-[如何理解来源尺寸与画质提示](guide.md#quality)
+这组示例开启了[登录复查](guide.md#review)。照片和实况视频分别核对，点击「画质详情」可查看[来源和保存尺寸](guide.md#quality)。
 
 <a id="main"></a>
 ## 打开软件，选择保存方式
 
 | 01　首次打开 | 02　粘贴分享文案 |
 | :---: | :---: |
-| [![首次启动，默认使用原样保存和全部](images/01-home.png)](images/01-home.png) | [![粘贴整段分享文案，保留标题和话题](images/02-paste.png)](images/02-paste.png) |
+| [![首次启动，默认使用推荐保存和全部](images/01-home.png)](images/01-home.png) | [![粘贴整段分享文案，保留标题和话题](images/02-paste.png)](images/02-paste.png) |
 
 | 03　兼容格式与仅实况 | 04　搜索和勾选多条作品 |
 | :---: | :---: |
 | [![选择兼容格式、仅实况和 JPEG](images/09-compatible.png)](images/09-compatible.png) | [![选择作品窗口中已勾选三条作品](images/07-profile.png)](images/07-profile.png) |
 
-需要 JPEG 或 PNG 时，先切换到 **兼容格式**。主页批量下载沿用主窗口的保存选项。[查看格式对照表](guide.md#modes)
+静态图片默认保存为 JPEG 或 PNG。若想指定格式，请切换到 **兼容格式**。主页批量下载沿用主窗口的保存选项。[查看格式对照表](guide.md#modes)
 
 <a id="walkthrough"></a>
 ## 实例　下载第 16 至 20 条中的图文

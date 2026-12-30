@@ -58,23 +58,47 @@ internal class ImageExportTests
     sealed class Local : ITransport
     {
         internal byte[][] Files;
+        internal bool Variants;
         public Reply Send(Uri uri, bool media, CancellationToken token)
         {
             // The URL, headers and extension deliberately disagree with the content.
             var body = media ? Files[Int32.Parse(Path.GetFileNameWithoutExtension(uri.AbsolutePath))]
                 : Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(new {
-                    aweme_id=Id, desc="离线图集", images=Files.Select((v,i)=>new {
-                        url_list = new[]{"https://test.douyinpic.com/"+i+".jpg"}
-                    }).ToArray()
+                    aweme_id=Id, desc="离线图集", images=Variants
+                        ? new object[] {new {originalUrl="https://test.douyinpic.com/0.jpg",
+                            url_list=new[]{"https://test.douyinpic.com/1.jpg"}}}
+                        : Files.Select((v,i)=>new {
+                            url_list = new[]{"https://test.douyinpic.com/"+i+".jpg"}
+                        }).ToArray()
                 }));
             return new Reply { Body = new MemoryStream(body), Length = body.Length, Status = 200,
                 ContentType = media ? "image/jpeg" : "application/json" };
         }
     }
-    static void Album(ImageChoice mode, byte[][] pictures, string names)
+
+    static void Recommended(byte[] first, byte[] second, string expectedName, byte[] expected)
+    {
+        var task = new Downloader(new Local {Files=new[]{first,second}, Variants=true}, null, CancellationToken.None) {
+            Mode = GalleryMode.Images, CleanImages = true, PreserveSource = true, Format = ImageChoice.Jpeg
+        };
+        var path = task.Save("https://www.douyin.com/note/"+Id, root);
+        using (var zip = new ZipArchive(File.OpenRead(path),ZipArchiveMode.Read))
+        {
+            Check(zip.Entries.Single().Name == expectedName, "recommended format " + expectedName);
+            using (var stream=zip.Entries[0].Open())
+            using (var bytes=new MemoryStream())
+            {
+                stream.CopyTo(bytes);
+                Check(bytes.ToArray().SequenceEqual(expected), "recommended image selection " + expectedName);
+            }
+        }
+        Check(task.QualityReport.Contains("已核对 2 个版本"),"compare both variants");
+        File.Delete(path);
+    }
+    static void Album(ImageChoice mode, byte[][] pictures, string names, bool clean = false)
     {
         var task = new Downloader(new Local {Files=pictures}, null, CancellationToken.None) {
-            Mode = GalleryMode.Images, Format = mode, PreserveSource = false
+            Mode = GalleryMode.Images, Format = mode, PreserveSource = clean, CleanImages = clean
         };
         var path = task.Save("https://www.douyin.com/note/"+Id, root);
         Check(task.ImageCount == pictures.Length && task.MissingCount==0, "all files converted");
@@ -127,6 +151,16 @@ internal class ImageExportTests
             catch (OperationCanceledException) { cancelled=true; }
             Check(cancelled && !File.Exists(dest),"cancelled before conversion");
             File.Delete(source);
+            var small = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z5AAAANhAWDvTtEgAAAAAElFTkSuQmCC");
+            Recommended(Red,jpg,"001.jpg",jpg); // same size, WebP labelled original
+            Recommended(Red,png,"001.png",png);
+            Recommended(jpg,Red,"001.jpg",jpg);
+            Recommended(small,Red,"001.png",png); // larger WebP beats a small native PNG
+            Recommended(Red,small,"001.png",png);
+            var stillGif = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");
+            var animatedGif = ConvertPicture(Motion,ImageChoice.Auto,".gif");
+            File.Delete(source);
+            Album(ImageChoice.Jpeg,new[]{stillGif,animatedGif,Apng,Green},"001.png 002.gif 003.png 004.png",true);
             byte[][] images={Red,Green,jpg,png,Motion,Apng};
             Album(ImageChoice.Auto,images,"001.png 002.png 003.jpg 004.png 005.gif 006.png");
             Album(ImageChoice.Jpeg,images,"001.jpg 002.png 003.jpg 004.jpg 005.gif 006.png");

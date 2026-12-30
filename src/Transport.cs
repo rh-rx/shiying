@@ -34,8 +34,14 @@ namespace ClipSave
         Reply Send(Uri uri, bool media, CancellationToken token);
     }
 
-    // A fresh cookie jar per operation. No login or installed browser access.
-    internal sealed class Transport : ITransport, IPublicGallery
+    internal interface ISessionGallery
+    {
+        VideoInfo ReadSessionGallery(string id, CancellationToken token);
+    }
+
+    // HTTP transfers always use their own fresh cookie jar. A separate
+    // browser can optionally look for alternate renditions of a public post.
+    internal sealed class Transport : ITransport, IPublicGallery, ISessionGallery
     {
         const string Mobile = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
         const string Desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -44,6 +50,11 @@ namespace ClipSave
         public VideoInfo ReadGallery(string id, CancellationToken token)
         {
             return PublicGallery.Read(id, token);
+        }
+
+        public VideoInfo ReadSessionGallery(string id, CancellationToken token)
+        {
+            return PublicProfile.ReadSessionGallery(id, token);
         }
 
         public Reply Send(Uri uri, bool media, CancellationToken token)

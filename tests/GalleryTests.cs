@@ -141,12 +141,12 @@ internal static class GalleryTests
         }
     }
 
-    sealed class RenderFake : Fake, IPublicGallery
+    sealed class RenderFake : Fake, IPublicGallery, ISessionGallery
     {
         readonly object record;
-        public object Recheck;
-        public int ExpectedReads = 1;
-        int reads;
+        public object Recheck, Session;
+        public int ExpectedReads = 1, ExpectedSessionReads;
+        int reads, sessionReads;
         public RenderFake(object post, object detail) : base(post)
         {
             this.record = detail;
@@ -156,7 +156,18 @@ internal static class GalleryTests
             token.ThrowIfCancellationRequested();
             Check(id == Id, "wrong post sent to desktop page");
             ++reads;
-            object page = reads == 1 ? record : Recheck;
+            return Render(reads == 1 ? record : Recheck, id);
+        }
+        public VideoInfo ReadSessionGallery(string id, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Check(id == Id && reads == 1, "session must check this post after the first public page");
+            ++sessionReads;
+            if (Session is Exception) throw (Exception)Session;
+            return Render(Session, id);
+        }
+        static VideoInfo Render(object page, string id)
+        {
             if (page == null) return null;
             string row = "7:" + Json.Serialize(new object[] { "$", "$L9", null,
                 new { awemeId=Id, aweme=new { statusCode=0, detail=page } }
@@ -168,6 +179,7 @@ internal static class GalleryTests
         {
             base.Verify(mode);
             Check(reads == ExpectedReads, "unexpected rendered page count");
+            Check(sessionReads == ExpectedSessionReads, "unexpected signed-in page count");
         }
     }
 
@@ -202,7 +214,7 @@ internal static class GalleryTests
     }
 
     // A null expected dictionary means no output should have been committed.
-    static void Run(string name, GalleryMode mode, Fake server, Dictionary<string, byte[]> expected = null, int missing = 0, bool unverified = false, int embedded = 0, string[] expectedQuality = null)
+    static void Run(string name, GalleryMode mode, Fake server, Dictionary<string, byte[]> expected = null, int missing = 0, bool unverified = false, int embedded = 0, string[] expectedQuality = null, bool clean = false, bool review = false)
     {
         string dir = Path.Combine(root, (++count).ToString());
         string original = Path.Combine(dir, Title + "_" + Id + ".zip");
@@ -213,7 +225,8 @@ internal static class GalleryTests
             using (var stop = new CancellationTokenSource())
             {
                 server.Stop = stop;
-                var app = new Downloader(server, delegate(Transfer t) { }, stop.Token) { Mode = mode };
+                var app = new Downloader(server, delegate(Transfer t) { }, stop.Token) { Mode = mode, CleanImages = clean };
+                if (review) app.ReviewWithLogin = true;
                 string output = null;
                 Exception failure = null;
                 try { output = app.Save(server.ShortInput ? "复制打开抖音 " + Short + " 测试分享" : Note, dir); }
@@ -284,6 +297,9 @@ internal static class GalleryTests
                 new Fake(hinted) { DetailRequired=true }.FileAt(One,embedded,"image/jpeg"), intact, embedded:1);
             Run("single-file motion JPEG without a separate clip", GalleryMode.Live,
                 new Fake(hinted) { DetailRequired=true }.FileAt(One,embedded,"image/jpeg"), intact, embedded:1);
+            Run("clean mode keeps an existing motion JPEG intact", GalleryMode.Live,
+                new Fake(hinted).FileAt(One,embedded,"image/jpeg"), intact, embedded:1, clean:true,
+                expectedQuality:new[]{"拾映直接保存了平台文件"});
             Run("truncated trailer is not an embedded video", GalleryMode.Live,
                 new Fake(hinted) { DetailRequired=true }.FileAt(One,jpeg.Concat(mp4.Take(72)).ToArray(),"image/jpeg"), unverified:true);
 
@@ -323,6 +339,51 @@ internal static class GalleryTests
             Run("higher pixels in the detail page for picture-only mode", GalleryMode.Images,
                 new Fake(preview) { Details=bigSlide }.FileAt(One,Pink).FileAt(Two,morePixels,"image/webp"),
                 new Dictionary<string,byte[]> { {"001.webp",morePixels} }, expectedQuality:new[]{"已核对 2 个版本"});
+
+            var publicPair = new Dictionary<string,byte[]> { {"001.png",Pink}, {"001.mp4",mp4} };
+            Run("signed-in review is off by default", GalleryMode.All,
+                new RenderFake(preview,preview) {Session=bigSlide}
+                    .FileAt(One,Pink).FileAt(Clip,mp4,"video/mp4"), publicPair);
+            Run("opt-in review improves both the still and the clip", GalleryMode.All,
+                new RenderFake(preview,preview) {Session=bigSlide, ExpectedSessionReads=1}
+                    .FileAt(One,Pink).FileAt(Clip,mp4,"video/mp4")
+                    .FileAt(Two,morePixels,"image/webp").FileAt(Movie,mov,"video/quicktime"),
+                hi, expectedQuality:new[]{"保存 4×3","保存 1920×1080","已用本机登录复查"}, review:true);
+            Run("unavailable session keeps public files", GalleryMode.All,
+                new RenderFake(preview,preview) {ExpectedSessionReads=1}
+                    .FileAt(One,Pink).FileAt(Clip,mp4,"video/mp4"), publicPair,
+                expectedQuality:new[]{"已使用公开版本"}, review:true);
+            Run("session network error keeps public files", GalleryMode.All,
+                new RenderFake(preview,preview) {Session=new System.Net.WebException(), ExpectedSessionReads=1}
+                    .FileAt(One,Pink).FileAt(Clip,mp4,"video/mp4"), publicPair,
+                expectedQuality:new[]{"已使用公开版本"}, review:true);
+            Run("an incomplete desktop page never triggers session access", GalleryMode.All,
+                new RenderFake(preview,null) {Session=bigSlide}
+                    .FileAt(One,Pink).FileAt(Clip,mp4,"video/mp4"), publicPair,
+                expectedQuality:new[]{"已跳过登录复查"}, review:true);
+            Run("a restricted public slide prevents session access", GalleryMode.Images,
+                new RenderFake(normal,Post(new {uri="a",is_private=true},second)) {Session=normal}
+                    .FileAt(Two,Orange), new Dictionary<string,byte[]> { {"002.png",Orange} }, missing:1, review:true);
+            var higher = Slide("b",Bad,Movie);
+            Run("reordered session slides match explicit keys", GalleryMode.All,
+                new RenderFake(mixed,mixed) {Session=Post(higher,first), ExpectedSessionReads=1}
+                    .FileAt(One,Pink).FileAt(Two,Orange).FileAt(Clip,mp4,"video/mp4")
+                    .FileAt(Bad,morePixels,"image/webp").FileAt(Movie,mov,"video/quicktime"),
+                new Dictionary<string,byte[]> { {"001.png",Pink}, {"002.webp",morePixels}, {"002.mov",mov} }, review:true);
+            var rejected = new Dictionary<string,object> {
+                {"mismatched post",new { awemeId="0000000000000000002", images=new[]{first,higher} }},
+                {"private post",new { awemeId=Id, isPrivate=true, images=new[]{first,higher} }},
+                {"restricted slide",Post(new {uri="a", is_private=true},higher)},
+                {"restricted clip",Post(first,new {uri="b",url_list=new[]{Bad},video=new {is_encrypted=true,play_addr=Movie}})},
+                {"changed slide count",Post(higher)},
+                {"one mismatched key",Post(Slide("c",One),higher)},
+                {"missing key",Post(Slide("",One),higher)},
+                {"duplicate key",Post(second,higher)}
+            };
+            foreach (var invalid in rejected)
+                Run("reject session record with " + invalid.Key, GalleryMode.All,
+                    new RenderFake(mixed,mixed) {Session=invalid.Value, ExpectedSessionReads=1}
+                        .FileAt(One,Pink).FileAt(Two,Orange).FileAt(Clip,mp4,"video/mp4"), paired, review:true);
             Run("a bad candidate after a successful download leaves the best copy intact", GalleryMode.Images,
                 new Fake(Post(new { uri="a", url_list=new[]{One,Bad} })).FileAt(One,Pink).FileAt(Bad,ErrorPage),
                 new Dictionary<string,byte[]> { {"001.png",Pink} }, expectedQuality:new[]{"部分候选不可用", "保存 1×1"});
@@ -347,7 +408,11 @@ internal static class GalleryTests
                 new RenderFake(small,small){ExpectedReads=2,Recheck=small}.FileAt(thumb,Pink),
                 new Dictionary<string,byte[]> { {"001.png",Pink} });
             Run("never recheck a denied page", GalleryMode.Images,
-                new RenderFake(small,new { awemeId=Id, isPrivate=true, images=new[]{first} }));
+                new RenderFake(small,new { awemeId=Id, isPrivate=true, images=new[]{first} }) {Session=bigSlide}, review:true);
+            Run("a failed session review still allows a public preview retry", GalleryMode.Images,
+                new RenderFake(small,small) {ExpectedSessionReads=1,ExpectedReads=2,Recheck=bigSlide}
+                    .FileAt(thumb,Pink).FileAt(Two,morePixels,"image/webp"),
+                new Dictionary<string,byte[]> { {"001.webp",morePixels} }, review:true);
             Run("different addresses for the same content count as one version", GalleryMode.Images,
                 new Fake(noSize).FileAt(One,Pink).FileAt(Two,Pink),
                 new Dictionary<string,byte[]> { {"001.png",Pink} },expectedQuality:new[]{"已核对 1 个版本"});
@@ -431,6 +496,12 @@ internal static class GalleryTests
             Run("HTML pretending to be an image retries", GalleryMode.Images,
                 new Fake(Post(new { uri = "a", url_list = new[] { Bad, One } }, second))
                     .FileAt(Bad, ErrorPage).FileAt(One, Pink, "application/octet-stream").FileAt(Two, Orange), pictures);
+            Run("clean mode rejects HTML, including a page marked as a JPEG", GalleryMode.Images,
+                new Fake(normal).FileAt(One, ErrorPage, "image/jpeg").FileAt(Two, ErrorPage, "text/html"), clean:true);
+            Run("clean mode retries a disguised HTML document with a real image", GalleryMode.Images,
+                new Fake(Post(new { uri = "a", url_list = new[] { Bad, One } }, second))
+                    .FileAt(Bad, ErrorPage, "application/octet-stream").FileAt(One, Pink).FileAt(Two, Orange), pictures,
+                expectedQuality:new[]{"部分候选不可用","拾映直接保存了平台文件"}, clean:true);
             Run("photo redirect with an allowed CDN", GalleryMode.Images,
                 new Fake(normal).Respond(One, delegate { return new Reply { Status = 302, Location = Bad }; })
                     .FileAt(Bad, Pink).FileAt(Two, Orange), pictures);

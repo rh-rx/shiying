@@ -19,12 +19,15 @@ namespace ClipSave
 
         // Preserve compatible files byte-for-byte. When the extension changes, the
         // converted file must exist and pass a second, content-based format check.
-        internal static string Prepare(string source, string original, string destination, ImageChoice choice, CancellationToken token)
+        internal static string Prepare(string source, string original, string destination, ImageChoice choice,
+            CancellationToken token, bool convertStillGif = false)
         {
             token.ThrowIfCancellationRequested();
             if (original == ".jpg" && choice != ImageChoice.Png) return original;
             if (original == ".png" && (choice != ImageChoice.Jpeg || HasAnimationControl(source))) return original;
-            if (original == ".gif") return original;
+            // The gallery has already inspected the container. Only single-frame
+            // GIFs should take the still-image path in the recommended mode.
+            if (original == ".gif" && !convertStillGif) return original;
             string result;
             try
             {

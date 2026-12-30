@@ -15,6 +15,7 @@ namespace ClipSave
     internal sealed partial class Downloader
     {
         internal GalleryMode Mode { get; set; }
+        internal bool ReviewWithLogin { get; set; }
         internal ImageChoice Format { get; set; }
         internal int ImageCount { get; private set; }
         internal int MotionCount { get; private set; }
@@ -54,6 +55,8 @@ namespace ClipSave
                     MotionUnverified = !complete;
                 qualityPageMissing = !complete;
                 MergeGallery(info, page);
+                if (ReviewWithLogin && complete && !info.Unavailable)
+                    ReviewPublicSlides(info, page, id);
                 // A successful desktop response can repeat the mobile resize
                 // template. Recheck that case once; never retry a denied page.
                 if (complete && !info.Unavailable && info.Photos.Any(OnlyPreviewDimensions))
@@ -73,6 +76,36 @@ namespace ClipSave
         static bool CompleteRecord(VideoInfo detail, VideoInfo main)
         {
             return detail != null && !detail.Unavailable && detail.IsGallery && detail.Photos.Count >= Math.Max(1, main.Photos.Count);
+        }
+
+        // The optional review is limited to the same public slides. Do not
+        // import a private item, guess matches by position or start sign-in.
+        static bool EligibleSlides(VideoInfo post)
+        {
+            return post != null && post.IsGallery && !post.Unavailable && post.Photos.Count > 0 &&
+                post.Photos.All(p => !p.Restricted && !p.MotionRestricted && p.Images.Count > 0 &&
+                    !String.IsNullOrEmpty(p.Key)) &&
+                post.Photos.Select(p => p.Key).Distinct(StringComparer.Ordinal).Count() == post.Photos.Count;
+        }
+
+        void ReviewPublicSlides(VideoInfo info, VideoInfo page, string id)
+        {
+            var session = network as ISessionGallery;
+            if (session == null || !EligibleSlides(page) || !EligibleSlides(info)) return;
+            var keys = new HashSet<string>(info.Photos.Select(p => p.Key), StringComparer.Ordinal);
+            if (!keys.SetEquals(page.Photos.Select(p => p.Key))) return;
+            token.ThrowIfCancellationRequested();
+            Update("正在用拾映保存的登录复查图片和实况画质…");
+            reviewNote = "未能用已保存的登录复查，已使用公开版本。";
+            VideoInfo extra;
+            try { extra = session.ReadSessionGallery(id, token); }
+            catch (UserError) { token.ThrowIfCancellationRequested(); return; }
+            catch (WebException) { token.ThrowIfCancellationRequested(); return; }
+            catch (IOException) { token.ThrowIfCancellationRequested(); return; }
+            token.ThrowIfCancellationRequested();
+            if (!EligibleSlides(extra) || !keys.SetEquals(extra.Photos.Select(p => p.Key))) return;
+            MergeGallery(info, extra);
+            reviewNote = "已用本机登录复查同一作品，合并比较两边提供的版本。";
         }
 
         bool OnlyPreviewDimensions(PhotoInfo photo)
@@ -229,7 +262,7 @@ namespace ClipSave
                     if (reply.Status == 206 && (reply.Length <= 0 || reply.Range != "bytes 0-" + (reply.Length - 1) + "/" + reply.Length))
                         throw new UserError("服务器只返回了部分文件。");
                     string mime = (reply.ContentType ?? "").ToLowerInvariant();
-                    if (mime.StartsWith("text/") || mime.Contains("json") || mime.StartsWith("audio/") ||
+                    if (mime.StartsWith("text/") || mime.Contains("html") || mime.Contains("json") || mime.StartsWith("audio/") ||
                         (motion ? mime.StartsWith("image/") : mime.StartsWith("video/")))
                         throw new UserError("服务器未返回对应的媒体文件。");
                     long bytes = 0;

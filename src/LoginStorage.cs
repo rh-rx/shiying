@@ -28,6 +28,7 @@ namespace ClipSave
         }
 
         internal static LoginStorage Acquire(IEnumerable<string> browsers) { return Current().Acquire(browsers); }
+        internal static LoginStorage OpenExisting(IEnumerable<string> browsers) { return Current().Acquire(browsers, true); }
         internal static bool Clear() { return Current().Clear(); }
 
         // A separate instance lets tests use an empty sandbox instead of the
@@ -103,12 +104,14 @@ namespace ClipSave
                     throw new UserError(Unsafe);
             }
 
-            internal LoginStorage Acquire(IEnumerable<string> browsers)
+            internal LoginStorage Acquire(IEnumerable<string> browsers, bool existingOnly = false)
             {
                 FileStream hold = null;
                 try
                 {
+                    if (existingOnly && (!Present(app, true) || !Present(root, true))) return null;
                     hold = Lock();
+                    if (existingOnly && !Present(root, true)) return null;
                     Ensure(root);
                     string choice = null;
                     foreach (string path in browsers)
@@ -123,6 +126,7 @@ namespace ClipSave
                     string folder = Path.Combine(root, name);
                     if (!Present(folder, true))
                     {
+                        if (existingOnly) return null;
                         Ensure(folder);
                         using (var f = new FileStream(Path.Combine(folder, Marker), FileMode.CreateNew, FileAccess.Write, FileShare.None))
                         using (var writer = new StreamWriter(f)) writer.Write("Shiying/DouyinBrowser/" + name);

@@ -31,6 +31,7 @@ namespace ClipSave
             Directory.CreateDirectory(app);
             File.WriteAllText(settings, destination);
             File.WriteAllText(video, "sample");
+            Check(store.Acquire(new[] { chrome }, true) == null && !Directory.Exists(root), "no creation for quality check");
             Check(!store.Clear(), "empty state");
             Reject(delegate { using (store.Acquire(new[] { Path.Combine(local, "other.exe") })) { } }, "other browser");
 
@@ -50,6 +51,10 @@ namespace ClipSave
                 Check(profile.Folder == used && profile.BrowserPath == edge, "reuse previously selected browser");
                 Check(File.Exists(Path.Combine(used, "Example", "sample.txt")), "persist after close");
             }
+            using (var profile = other.Acquire(new[] { chrome, edge }, true))
+                Check(profile != null && profile.Folder == used, "review reuses dedicated browser");
+            Check(store.Acquire(new[] { chrome }, true) == null && !Directory.Exists(Path.Combine(root,"Chrome")),
+                "review skips missing browser");
             string second = Path.Combine(root, "Chrome");
             Directory.CreateDirectory(second);
             string unknown = Path.Combine(second, "not-managed.txt");

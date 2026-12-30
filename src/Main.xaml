@@ -1,7 +1,7 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="拾映 1.9.5 · 抖音作品保存" Width="640" Height="720" ResizeMode="CanMinimize"
+        Title="拾映 1.9.6 · 抖音作品保存" Width="640" Height="720" ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen" WindowStyle="None" Background="#F6F7FC"
         FontFamily="Microsoft YaHei UI" Foreground="#20223D" FontSize="14"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" SnapsToDevicePixels="True">
@@ -105,7 +105,7 @@
             </Grid>
             <TextBlock Margin="9,0,0,0" VerticalAlignment="Center" FontSize="16" FontWeight="Bold" Text="拾映"/>
             <Border Margin="9,0,0,0" VerticalAlignment="Center" Background="#E4E4FE" CornerRadius="5" Padding="7,1">
-                <TextBlock Foreground="#5551B7" FontSize="12" FontFamily="Segoe UI" Text="1.9.5"/>
+                <TextBlock Foreground="#5551B7" FontSize="12" FontFamily="Segoe UI" Text="1.9.6"/>
             </Border>
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,12,0" shell:WindowChrome.IsHitTestVisibleInChrome="True">
@@ -166,8 +166,8 @@
             </Grid>
         </Canvas>
 
-        <Border x:Name="InputCard" Margin="32,159,32,0" Height="138" VerticalAlignment="Top" BorderThickness="1.2" CornerRadius="15" Background="White" BorderBrush="#DFE1EF">
-            <Grid Margin="19,12,14,13">
+        <Border x:Name="InputCard" Margin="32,155,32,0" Height="128" VerticalAlignment="Top" BorderThickness="1.2" CornerRadius="15" Background="White" BorderBrush="#DFE1EF">
+            <Grid Margin="19,9,14,9">
                 <Grid.RowDefinitions><RowDefinition Height="34"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Path Stroke="#5C57E7" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M7,6 L10,3 Q14,-1 17,2 Q20,5 16,9 L13,12 M11,12 L8,15 Q4,19 1,16 Q-2,13 2,9 L5,6 M5,12 L13,6"/>
@@ -183,7 +183,7 @@
                         </StackPanel>
                     </Button>
                 </StackPanel>
-                <Grid Grid.Row="1" Margin="0,10,0,0">
+                <Grid Grid.Row="1" Margin="0,7,0,0">
                     <TextBox x:Name="Input" FontSize="14" Foreground="#323854" BorderThickness="0" Padding="0" Background="Transparent"
                         CaretBrush="#5C54E9" SelectionBrush="#796CFA" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                         HorizontalScrollBarVisibility="Disabled" MaxLength="32768" AutomationProperties.Name="抖音分享链接或文案" TextBlock.LineHeight="22" TextBlock.LineStackingStrategy="BlockLineHeight"/>
@@ -191,7 +191,7 @@
                 </Grid>
             </Grid>
         </Border>
-        <Border Margin="32,312,32,0" Height="76" VerticalAlignment="Top" BorderThickness="1" CornerRadius="15" Background="White" BorderBrush="#E0E3EF">
+        <Border Margin="32,297,32,0" Height="70" VerticalAlignment="Top" BorderThickness="1" CornerRadius="15" Background="White" BorderBrush="#E0E3EF">
             <Grid Margin="19,0,13,0">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="39"/><ColumnDefinition/><ColumnDefinition Width="72"/></Grid.ColumnDefinitions>
                 <Border Height="38" CornerRadius="11" Background="#F0F1FF">
@@ -210,19 +210,20 @@
                 </Button>
             </Grid>
         </Border>
-        <Grid Margin="34,403,32,0" Height="54" VerticalAlignment="Top">
+        <Grid Margin="34,379,32,0" Height="54" VerticalAlignment="Top">
             <StackPanel VerticalAlignment="Center">
                 <TextBlock Text="保存方式" FontSize="14" FontWeight="Bold"/>
                 <TextBlock x:Name="SourceHelp" Margin="0,3,0,0" FontSize="12" Foreground="#6A708C"/>
             </StackPanel>
             <Border HorizontalAlignment="Right" Background="#E9EBF7" CornerRadius="11" Padding="4" VerticalAlignment="Center">
                 <StackPanel x:Name="Sources" Orientation="Horizontal">
-                    <RadioButton x:Name="Original" Width="123" Style="{StaticResource GalleryChoice}" Content="原样保存" GroupName="WriteMode" IsChecked="True" ToolTip="按实际内容识别扩展名，保留平台返回的文件内容。平台可能已转码"/>
-                    <RadioButton x:Name="Compatible" Width="123" Style="{StaticResource GalleryChoice}" Content="兼容格式" GroupName="WriteMode" ToolTip="普通 MOV 视频转封装为 MP4，图片可选择 JPEG、PNG 或自动。实况片段格式保持不变"/>
+                    <RadioButton x:Name="Recommended" Style="{StaticResource GalleryChoice}" Content="推荐保存" GroupName="WriteMode" IsChecked="True" ToolTip="优先高分辨率。静态图保存为 JPEG 或 PNG，动态 WebP 转 GIF。视频和实况片段保留平台格式"/>
+                    <RadioButton x:Name="Original" Style="{StaticResource GalleryChoice}" Content="原样保存" GroupName="WriteMode" ToolTip="保留平台提供的文件，可能包含 WebP 图片和 MOV 视频。平台可能已转码"/>
+                    <RadioButton x:Name="Compatible" Style="{StaticResource GalleryChoice}" Content="兼容格式" GroupName="WriteMode" ToolTip="普通 MOV 视频转封装为 MP4，图片可选择 JPEG、PNG 或自动。实况片段格式保持不变"/>
                 </StackPanel>
             </Border>
         </Grid>
-        <Grid Margin="34,465,32,0" Height="54" VerticalAlignment="Top">
+        <Grid Margin="34,437,32,0" Height="54" VerticalAlignment="Top">
             <StackPanel VerticalAlignment="Center">
                 <TextBlock Text="图文保存内容" FontSize="14" FontWeight="Bold"/>
                 <TextBlock x:Name="ModeHelp" Text="图片和实况片段按相同编号配对" Margin="0,3,0,0" FontSize="12" Foreground="#6A708C"/>
@@ -235,7 +236,7 @@
                 </StackPanel>
             </Border>
         </Grid>
-        <Grid Margin="34,527,32,0" Height="54" VerticalAlignment="Top">
+        <Grid Margin="34,495,32,0" Height="54" VerticalAlignment="Top">
             <StackPanel VerticalAlignment="Center">
                 <TextBlock Text="图片格式" FontSize="14" FontWeight="Bold"/>
                 <TextBlock x:Name="FormatHelp" Text="静态 WebP 转 PNG，动图转 GIF" Margin="0,3,0,0" FontSize="12" Foreground="#6A708C"/>
@@ -247,6 +248,35 @@
                     <RadioButton x:Name="Png" Style="{StaticResource GalleryChoice}" Content="PNG" GroupName="PictureFormat" ToolTip="静态图按原尺寸无损保存，适合图文截图。动图保留动画"/>
                 </StackPanel>
             </Border>
+        </Grid>
+        <Grid Margin="34,556,34,0" Height="34" VerticalAlignment="Top">
+            <CheckBox x:Name="SessionReview" IsChecked="False" HorizontalAlignment="Left" Cursor="Hand"
+                      Foreground="#343754" FontSize="13" FontWeight="SemiBold" Content="用已保存的登录复查画质"
+                      ToolTip="在后台用拾映已保存的登录状态核对公开图文和实况片段。登录不可用时仍按公开结果保存。"
+                      AutomationProperties.HelpText="仅限公开图文，不弹出登录窗口，抖音可能记录访问">
+                <CheckBox.Template>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel x:Name="row" Orientation="Horizontal" Background="Transparent">
+                            <Border x:Name="box" Width="16" Height="16" CornerRadius="4" BorderThickness="1.2" BorderBrush="#9197B1" Background="White" VerticalAlignment="Center">
+                                <Path x:Name="tick" Visibility="Collapsed" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" Data="M1,4 L4,7 L10,1"/>
+                            </Border>
+                            <ContentPresenter Margin="8,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Ink}"/></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Ink}"/>
+                                <Setter TargetName="box" Property="Background" Value="{StaticResource Ink}"/>
+                                <Setter TargetName="tick" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="row" Property="Opacity" Value="0.6"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </CheckBox.Template>
+            </CheckBox>
+            <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#6A708C" FontSize="12"
+                       Text="仅限公开图文，不弹出登录窗口，抖音可能记录访问"/>
         </Grid>
         <Grid Margin="32,602,32,0" Height="54" VerticalAlignment="Top">
             <Button x:Name="Save" Background="{StaticResource Accent}" Padding="0" Foreground="White" ToolTip="识别并保存  Enter">

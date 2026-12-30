@@ -14,16 +14,19 @@ using ClipSave;
 internal static class OfflineUI
 {
     const string Photo = "https://test.douyinpic.com/demo.png";
+    const string Alternative = "https://test.douyinpic.com/demo.webp";
+    static readonly byte[] Webp = Convert.FromBase64String("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA");
     const string Clip = "https://test.douyinvod.com/demo.mp4";
     static readonly byte[] Image = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z5AAAANhAWDvTtEgAAAAAElFTkSuQmCC");
     static byte[] video;
     static bool openedPicker;
 
-    sealed class Fixture : ITransport
+    sealed class Fixture : ITransport, IPublicGallery, ISessionGallery
     {
         internal readonly string Id, ShortUrl, Direct;
         internal readonly bool Album;
-        internal int Redirects, Pages;
+        internal int Redirects, Pages, Reviews;
+        string post;
 
         public Fixture(int number)
         {
@@ -38,10 +41,24 @@ internal static class OfflineUI
             return new Reply { Status = 200, Body = new MemoryStream(bytes, false), Length = bytes.Length, ContentType = type };
         }
 
+        public VideoInfo ReadGallery(string id, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Album || id != Id) throw new Exception("Unexpected album request.");
+            return PageParser.Parse(post, id);
+        }
+
+        public VideoInfo ReadSessionGallery(string id, CancellationToken token)
+        {
+            ++Reviews;
+            return ReadGallery(id, token);
+        }
+
         public Reply Send(Uri uri, bool media, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             if (media && uri.AbsoluteUri == Photo && Album) return Data(Image, "image/png");
+            if (media && uri.AbsoluteUri == Alternative && Album) return Data(Webp, "image/webp");
             if (media && uri.AbsoluteUri == Clip) return Data(video, "video/mp4");
             if (!media && Album && uri.AbsolutePath.EndsWith("/slidesinfo/")) return new Reply { Status = 404 };
             if (!media && uri.AbsoluteUri == ShortUrl)
@@ -56,8 +73,9 @@ internal static class OfflineUI
                 var motion = new { play_addr = new { url_list = new[] { Clip } } };
                 object item = new { aweme_id = Id, desc = "样片", video = motion };
                 if (Album) item = new { aweme_id = Id, desc = "图集",
-                    images = new[] { new { url_list = new[] { Photo }, video = motion } } };
-                return Data(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(item)), "application/json");
+                    images = new[] { new { uri = "offline-slide", url_list = new[] { Alternative, Photo }, video = motion } } };
+                post = new JavaScriptSerializer().Serialize(item);
+                return Data(Encoding.UTF8.GetBytes(post), "application/json");
             }
             throw new Exception("Unexpected fixture request " + uri.AbsolutePath);
         }
@@ -100,6 +118,12 @@ internal static class OfflineUI
         var details = (Button)screen.Window.FindName("QualityButton");
         var page = (Grid)screen.Window.FindName("QualityPage");
         var body = (TextBox)screen.Window.FindName("QualityReport");
+        var recommended = (RadioButton)screen.Window.FindName("Recommended");
+        var review = (CheckBox)screen.Window.FindName("SessionReview");
+        var compatible = (RadioButton)screen.Window.FindName("Compatible");
+        var original = (RadioButton)screen.Window.FindName("Original");
+        var formats = (StackPanel)screen.Window.FindName("Formats");
+        var auto = (RadioButton)screen.Window.FindName("Auto");
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
         timer.Tick += delegate
         {
@@ -121,9 +145,33 @@ internal static class OfflineUI
         int failed = 0;
         try
         {
+            var rootGrid = (Grid)screen.Window.FindName("Root");
+            rootGrid.Measure(new Size(640, 720));
+            rootGrid.Arrange(new Rect(0, 0, 640, 720));
+            double top = review.TranslatePoint(new Point(0, 0), rootGrid).Y;
+            var save = (Button)screen.Window.FindName("Save");
+            if (review.ActualHeight < 20 || top < formats.TranslatePoint(new Point(0, formats.ActualHeight), rootGrid).Y ||
+                top + review.ActualHeight > save.TranslatePoint(new Point(0, 0), rootGrid).Y)
+                throw new Exception("Login review control is outside its available space.");
+            if (recommended.IsChecked != true || formats.IsEnabled || auto.IsChecked != true ||
+                review.IsChecked != false || !review.IsEnabled)
+                throw new Exception("Expected recommended image settings by default.");
             for (int i = 0; i < templates.Length; ++i)
             {
                 current = new Fixture(i + 1);
+                if (i == 3) original.IsChecked = true;
+                if (i == 5)
+                {
+                    compatible.IsChecked = true;
+                    ((RadioButton)screen.Window.FindName("Png")).IsChecked = true;
+                }
+                if (i == 6)
+                {
+                    recommended.IsChecked = true;
+                    review.IsChecked = true; // Only the fixture handles this request.
+                }
+                if (formats.IsEnabled != (i == 5) || auto.IsChecked != (i != 5))
+                    throw new Exception("Image controls did not follow selected save mode.");
                 bool direct = i >= 6;
                 string[] previous = Directory.GetFiles(output);
                 openedPicker = false;
@@ -132,18 +180,24 @@ internal static class OfflineUI
                 if (action.Text != "识别并保存") throw new Exception("Previous save state was not reset.");
                 if (details.Visibility != Visibility.Collapsed || body.Text.Length != 0)
                     throw new Exception("Previous quality report was not reset.");
-                Wait(screen.Start());
+                var saving = screen.Start();
+                if (!saving.IsCompleted && review.IsEnabled)
+                    throw new Exception("Login review settings changed during a download.");
+                Wait(saving);
+                if (!review.IsEnabled) throw new Exception("Login review stayed disabled after saving.");
                 string[] added = Directory.GetFiles(output).Except(previous).ToArray();
                 bool ok = !openedPicker && current.Redirects == (direct ? 0 : 1) && current.Pages == 1 &&
+                    current.Reviews == (i == 7 ? 1 : 0) &&
                     action.Text == "打开所在文件夹" && added.Length == 1 &&
                     added[0].EndsWith(current.Id + (current.Album ? ".zip" : ".mp4"), StringComparison.Ordinal);
                 if (ok && current.Album)
                 {
+                    string name = i == 3 ? "001.webp" : "001.png";
                     using (var zip = new ZipArchive(File.OpenRead(added[0]), ZipArchiveMode.Read))
-                        ok = zip.Entries.Count == 2 && Matches(zip, "001.png", Image) && Matches(zip, "001.mp4", video);
+                        ok = zip.Entries.Count == 2 && Matches(zip, name, i == 3 ? Webp : Image) && Matches(zip, "001.mp4", video);
                     ok &= details.Visibility == Visibility.Visible;
                     details.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    ok &= page.Visibility == Visibility.Visible && body.IsReadOnly && body.Text.Contains("001.png") &&
+                    ok &= page.Visibility == Visibility.Visible && body.IsReadOnly && body.Text.Contains(name) &&
                         body.Text.Contains("001.mp4") && !body.Text.Contains("https://") &&
                         ((TextBlock)screen.Window.FindName("QualitySummary")).Text.Length != 0;
                     ((Button)screen.Window.FindName("QualityBack")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -156,6 +210,9 @@ internal static class OfflineUI
                     openedPicker, added.Length, status.Text);
             }
             if (failed > 0) throw new Exception(failed + " single-post UI failures.");
+            review.IsChecked = false;
+            if (action.Text != "识别并保存" || details.Visibility != Visibility.Collapsed)
+                throw new Exception("Changing login review did not reset the previous result.");
         }
         finally
         {

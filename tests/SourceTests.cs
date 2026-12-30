@@ -61,21 +61,31 @@ internal static class SourceTests
                 Check(File.ReadAllBytes(path).SequenceEqual(input.Video),"video bytes");
                 foreach (var bytes in new[]{Webp,Animated})
                 foreach (var mode in new[]{GalleryMode.All, GalleryMode.Live, GalleryMode.Images})
+                foreach (bool clean in new[]{false,true})
                 {
-                    app.Format=ImageChoice.Png; // inactive compatibility preference
+                    app.Format=ImageChoice.Jpeg; // inactive compatibility preference
+                    app.CleanImages=clean;
                     input.Still=bytes;
                     app.Mode=mode;
                     path=app.Save("https://www.douyin.com/note/"+Id,root);
                     using (var zip=new ZipArchive(File.OpenRead(path),ZipArchiveMode.Read))
                     {
                         Check(zip.Entries.Count==(mode==GalleryMode.Images?1:2),"wrong number of entries");
-                        Entry(zip,"001.webp",bytes);
+                        if (!clean) Entry(zip,"001.webp",bytes);
+                        else
+                        {
+                            bool animated=bytes==Animated;
+                            string name=animated?"001.gif":"001.png";
+                            Check(zip.GetEntry(name)!=null && zip.GetEntry("001.webp")==null,"unconverted WebP");
+                            Check(app.QualityReport.Contains("保存 4×3") &&
+                                app.QualityReport.Contains(animated?"WEBP 转为 GIF":"WEBP 转为 PNG"),"conversion report");
+                        }
                         if (mode!=GalleryMode.Images) Entry(zip,"001"+ext,input.Video);
                     }
                 }
             }
             Check(!Directory.EnumerateFiles(root,"*.part").Any(),"temp leak");
-            Console.WriteLine("Passed: "+n+" raw media checks");
+            Console.WriteLine("Passed: "+n+" original and recommended media checks");
             return 0;
         }
         finally

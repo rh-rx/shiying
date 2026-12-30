@@ -81,7 +81,76 @@ namespace ClipSave
             if (token.WaitHandle.WaitOne(milliseconds)) token.ThrowIfCancellationRequested();
         }
 
-        void Launch(string path, CancellationToken token, bool interactive=false)
+        // Ask the dedicated browser about exactly one already-public album.
+        // Only matching slide data leaves the page. Missing login, consent
+        // prompts, timeouts and profile contention all leave public data intact.
+        internal static VideoInfo ReadSessionGallery(string id, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Regex.IsMatch(id ?? "", @"\A[0-9]{15,21}\z")) return null;
+            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token))
+            using (var reader = new PublicProfile(id) { desktop=true })
+            {
+                limit.CancelAfter(18000);
+                try
+                {
+                    reader.Launch(null, limit.Token, review:true);
+                    if (!reader.IsOpen) return null;
+                    string expression = SessionSlides.Replace("POST_ID", id);
+                    for (int i = 0; i < 32; ++i)
+                    {
+                        Pause(270, limit.Token);
+                        string data = reader.Evaluate(expression, limit.Token);
+                        if (data == "skip") return null;
+                        if (!String.IsNullOrEmpty(data)) return PageParser.Parse(data, id);
+                    }
+                }
+                catch (Exception e)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (e is OutOfMemoryException || e is AccessViolationException) throw;
+                }
+                return null;
+            }
+        }
+
+        const string SessionSlides = @"(()=>{
+ const id='POST_ID';
+ if(location.origin!=='https://www.douyin.com' || location.pathname!=='/note/'+id)return '';
+ if(document.querySelector('#captcha_container,#captcha-verify-container,#douyin_login_comp_flat_panel_header'))return 'skip';
+ let signedIn=false, item=null;
+ for(const script of document.scripts){
+   const text=script.textContent, marker='self.__pace_f.push(';
+   const start=text.indexOf(marker);
+   if(start===-1 || (!text.includes('isLogin') && !text.includes(id)))continue;
+   try{
+     const chunk=JSON.parse(text.slice(start+marker.length,text.lastIndexOf(')')))[1];
+     if(typeof chunk!=='string')continue;
+     const body=chunk.slice(chunk.indexOf(':')+1);
+     if(!body.startsWith('['))continue;
+     const row=JSON.parse(body);
+     const active=row?.[0]?.[3]?.user?.isLogin;
+     if(active===false)return 'skip';
+     if(active===true)signedIn=true;
+     const record=row?.[3]?.aweme;
+     if(String(record?.detail?.awemeId)===id && Array.isArray(record.detail.images)){
+       if(record.statusCode && record.statusCode!=='$undefined' && Number(record.statusCode)!==0)return 'skip';
+       item=record.detail;
+     }
+   }catch{}
+ }
+ if(!signedIn || !item)return '';
+ const value={};
+ for(const field of ['awemeId','awemeType','images','status','awemeControl','videoControl',
+   'isPrivate','isDelete','isProhibited','isEncrypted','isDrm','needLogin','isPay','isPreview',
+   'isPaidContent','isFriendOnly','privateStatus','allowPlay','canPlay','isPublic','statusCode']){
+   if(Object.hasOwn(item,field))value[field]=item[field];
+ }
+ const result=JSON.stringify(value);
+ return result.length<=2097152?result:'skip';
+})()";
+
+        void Launch(string path, CancellationToken token, bool interactive=false, bool review=false)
         {
             token.ThrowIfCancellationRequested();
             string dir;
@@ -89,7 +158,9 @@ namespace ClipSave
             {
                 // Login stays in a browser-managed profile. Never inspect or
                 // copy cookies, passwords, or the user's usual browser data.
-                stored=LoginStorage.Acquire(PublicGallery.Browsers());
+                stored=review ? LoginStorage.OpenExisting(PublicGallery.Browsers()) :
+                    LoginStorage.Acquire(PublicGallery.Browsers());
+                if (stored==null) return;
                 dir=stored.Folder;
                 path=stored.BrowserPath;
             }
@@ -113,6 +184,7 @@ namespace ClipSave
                 FileName=path,WorkingDirectory=Path.GetDirectoryName(path),UseShellExecute=false,CreateNoWindow=true,
                 WindowStyle=interactive?ProcessWindowStyle.Normal:ProcessWindowStyle.Hidden,
                 Arguments=(interactive?"--new-window ":"--headless ")+
+                    (review?"--blink-settings=imagesEnabled=false ":"")+
                     (desktop?"--window-size=1152,840 ":"--blink-settings=imagesEnabled=false ")+
                     "--no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-background-mode "+
                     "--disable-background-networking --disable-notifications --mute-audio --autoplay-policy=user-gesture-required "+
@@ -163,7 +235,8 @@ namespace ClipSave
                 Call("Emulation.setDeviceMetricsOverride",new {width=412,height=915,mobile=true,deviceScaleFactor=2},token);
                 Call("Emulation.setUserAgentOverride",new {userAgent="Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",platform="Linux armv8l"},token);
             }
-            string page=desktop?"https://www.douyin.com/user/"+user:share??"https://www.iesdouyin.com/share/user/"+user+"/";
+            string page=review?"https://www.douyin.com/note/"+user:
+                desktop?"https://www.douyin.com/user/"+user:share??"https://www.iesdouyin.com/share/user/"+user+"/";
             Call("Page.navigate",new {url=page},token);
         }
 
