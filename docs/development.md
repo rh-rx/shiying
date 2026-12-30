@@ -13,7 +13,7 @@
 .\build\Shiying.exe
 ```
 
-脚本把 XAML 界面和图标嵌入可执行文件。发布时可以把 `build\Shiying.exe` 命名为 `拾映-1.9.4.exe`。
+脚本把 XAML 界面和图标嵌入可执行文件。GitHub Releases 中的 1.9.4 主程序命名为 `Shiying-1.9.4.exe`。
 
 ## 主页和单条作品
 

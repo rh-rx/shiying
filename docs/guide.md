@@ -15,7 +15,7 @@
 
 | 手里的文件 | 如何启动 |
 | --- | --- |
-| `拾映-1.9.4.exe` | 双击运行，无需安装拾映。 |
+| [Shiying-1.9.4.exe](https://github.com/rh-rx/shiying/releases/download/v1.9.4/Shiying-1.9.4.exe) | 双击运行，无需安装拾映。 |
 | 含 `build.cmd` 的源码包 | 完整解压，双击 `build.cmd`。编译后运行 `build\Shiying.exe`。 |
 
 第一次打开时，**保存位置** 默认为 Windows 的「下载」文件夹。点击窗口右上角的 **？** 可以查看简要帮助。

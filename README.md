@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/rh-rx/shiying/releases/download/v1.9.4/Shiying-1.9.4.exe"><strong>下载 Windows 版</strong></a>　·　
   <a href="#start">快速开始</a>　·　
   <a href="#batch">批量保存演示</a>　·　
   <a href="docs/screenshots.md">界面截图</a>　·　
@@ -20,7 +21,7 @@
 <a id="start"></a>
 ## 快速开始
 
-- **直接运行**　从本仓库的 **Releases** 下载 `拾映-1.9.4.exe`，双击打开。无需安装拾映。
+- **直接运行**　下载 [Shiying-1.9.4.exe](https://github.com/rh-rx/shiying/releases/download/v1.9.4/Shiying-1.9.4.exe)，双击打开。无需安装拾映。[查看版本说明、离线教程与校验清单](https://github.com/rh-rx/shiying/releases/tag/v1.9.4)
 - **从源码运行**　完整解压源码包，双击 `build.cmd`，编译完成后运行 `build\Shiying.exe`。
 
 适用于 Windows 10 / 11，需要 .NET Framework 4.8 或更高的 4.x 版本。读取博主主页和核对实况片段需要 Chrome 或 Edge。
