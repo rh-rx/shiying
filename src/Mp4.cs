@@ -245,6 +245,11 @@ namespace ClipSave
             return Publish(tempFile, folder, title, id, ".zip");
         }
 
+        internal static string CommitArticle(string tempFile, string folder, string title, string id)
+        {
+            return Publish(tempFile, folder, title, id, ".txt");
+        }
+
         static string Publish(string tempFile, string folder, string title, string id, string extension)
         {
             folder = Path.GetFullPath(folder);
@@ -252,7 +257,7 @@ namespace ClipSave
             title = Clean(title, 110);
             if (title.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
                 title = title.Substring(0, title.Length - extension.Length).TrimEnd(' ', '.');
-            string fallback = extension == ".zip" ? "抖音图文" : "抖音视频";
+            string fallback = extension == ".zip" ? "抖音图文" : extension == ".txt" ? "抖音文章" : "抖音视频";
             if (title.Length == 0) title = fallback;
             id = Clean(id, 32);
             if (title == id) id = "";

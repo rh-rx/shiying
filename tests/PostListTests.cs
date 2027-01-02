@@ -12,6 +12,7 @@ internal static class PostListTests
     const string Video = "https://www.douyin.com/video/" + A;
     const string Note = "https://www.douyin.com/note/" + B;
     const string Slides = "https://www.iesdouyin.com/share/slides/" + C + "/";
+    const string Article = "https://www.douyin.com/article/" + D;
     const string Profile = "https://www.douyin.com/user/offline_user";
     const string Modal = Profile + "?from=share&amp;modal_id=" + D;
     const string Short = "https://v.douyin.com/test_offline/";
@@ -45,6 +46,7 @@ internal static class PostListTests
         foreach (string input in new[] {
             "2.31 t@x.QA 06/01 ABc:/ :2pm 示例视频 #旅行 " + Short + " 复制此链接，打开Dou音搜索，直接观看视频！",
             "3.12 :6pm DEf:/ 06/02 t@X.qq 示例视频 " + Short + " 复制此链接，打开Dou音搜索，直接观看视频！",
+            "8.92 c@A.gb zTy:/ :8pm 07/24 一篇旅行文章 #示例 " + Short + " 复制此链接，打开Dou音搜索，直接观看视频！",
             "7.14 复制打开抖音，看看【示例的图文作品】风景 # A... " + Short + " gHi:/ 06/03 :8pm t@x.qq",
             "6.37 作品说明🤣 #图文 🐋\r\n" + Short + " 复制此链接，打开Dou音搜索，直接观看视频！ t@X.QQ 06/04 JKl:/ :5pm",
             "ABC:/\n" + Short + " xyz:/", "FFQ：／　" + Short + "。", "AbC:/复制打开抖音 " + Short,
@@ -53,7 +55,7 @@ internal static class PostListTests
             Check(PostList.Parse(input) == null, "share token must not open list");
             Check(Links.Extract(input).AbsoluteUri == Short, "short URL preserved");
         }
-        foreach (string target in new[] { Video, Note, Slides, Profile })
+        foreach (string target in new[] { Video, Note, Slides, Profile, Article })
         {
             string text = "AbC:/ 04/19 一段分享文案 " + target + " xYz:/";
             Check(PostList.Parse(text) == null && Links.Extract(text).AbsoluteUri == target, "single direct URL with codes");
@@ -78,10 +80,20 @@ internal static class PostListTests
         Check(PostList.Parse("\uFEFF" + Header + "\n# 注释\n  " + Note + " 单条图集 ").Posts.Single().Title == "单条图集",
             "marked single item");
         Check(PostList.Parse("http://douyin.com/video/" + A + "\n" + Note).Posts.Count == 2, "HTTP direct link");
+        var articles = PostList.Parse(Video + "\n" + Article + "?from=share 旅行笔记\n" + Note).Posts;
+        Check(articles.Count == 3 && articles[1].IsArticle && !articles[1].IsGallery &&
+            articles[1].Title == "旅行笔记" && articles[1].Link == Article &&
+            !articles[0].IsArticle && !articles[2].IsArticle, "article list links preserve type");
+        string shared = "https://www.iesdouyin.com/share/video/" + D + "/";
+        var duplicate = PostList.Parse(shared + "\n" + Video + "\n" + Article + " 旅途").Posts;
+        Check(duplicate.Count == 2 && duplicate[0].Link == Article && duplicate[0].Title == "旅途" &&
+            duplicate[1].Link == Video, "prefer explicit article link while deduplicating in order");
+        Check(PostList.Parse(Article + "\n" + shared).Posts.Single().IsArticle, "preserve explicit article");
 
         foreach (string mixed in new[] {
             Short, Profile, "v.douyin.com/test_offline/", "www.douyin.com", "https://www.douyin.com/video/1234",
             "https://www.douyin.com/video/" + B + "/other", "https://v.douyin.com/video/" + B,
+            "https://www.douyin.com/article/1234", "https://example.test/article/" + D,
             "https://www.douyin.com.evil.test/video/" + B, "https://evil.test/douyin.com/video/" + B,
             "https://www.douyin.com@evil.test/video/" + B, Profile + "?item_id=" + B,
             Profile + "?modal_id=" + A + "&modal_id=" + B, "分享文案 " + Note,

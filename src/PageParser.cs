@@ -177,9 +177,12 @@ namespace ClipSave
 
     internal sealed class VideoInfo
     {
+        internal Map MatchedPost;
         public string Title = "";
         public List<string> Urls = new List<string>();
         public bool IsGallery;
+        public bool IsArticle;
+        public string ArticleBody = "", ArticleAuthor = "";
         public List<PhotoInfo> Photos = new List<PhotoInfo>();
         public bool Unavailable, HasWatermark;
         public int Width, Height;
@@ -243,6 +246,26 @@ namespace ClipSave
         static readonly Regex Meta = new Regex(@"<meta\b[^>]{1,16384}>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
         static readonly Regex Attr = new Regex(@"\s+(property|name|content)\s*=\s*(?:""([^""]*)""|'([^']*)')", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
 
+        // Use the same per-image markers as the album exporter. This is
+        // metadata inspection only. No media request is made here.
+        internal static bool IsLiveImage(Map image)
+        {
+            if (image == null) return false;
+            var photo = new PhotoInfo();
+            Reader.Live(image, photo, "0");
+            return photo.IsLive;
+        }
+
+        // In the browser consume only the direct detail record, never any
+        // related recommendations, description, abstract, cover or soundtrack.
+        internal static VideoInfo ParseArticleResponse(string body, string id)
+        {
+            if (String.IsNullOrWhiteSpace(body) || body.Length > Limit ||
+                !Regex.IsMatch(id ?? "", @"\A[0-9]{15,21}\z")) return null;
+            var result = new VideoInfo();
+            return new Reader(id, result).ArticleResponse(body) ? result : null;
+        }
+
         public static VideoInfo Parse(string htmlOrJson, string id)
         {
             var result = new VideoInfo();
@@ -267,11 +290,12 @@ namespace ClipSave
                 }
                 else reader.Script(text);
                 reader.FinishChunks();
-                if (text.StartsWith("<", StringComparison.Ordinal) && !result.IsGallery && !result.Unavailable && result.Urls.Count == 0)
+                if (text.StartsWith("<", StringComparison.Ordinal) && !result.IsArticle && !result.IsGallery && !result.Unavailable && result.Urls.Count == 0)
                     reader.OpenGraph(text);
             }
             catch (RegexMatchTimeoutException) { }
-            if (result.Unavailable) { result.Urls.Clear(); result.Photos.Clear(); }
+            if (result.Unavailable) { result.Urls.Clear(); result.Photos.Clear(); result.ArticleBody = ""; result.MatchedPost = null; }
+            else if (result.IsArticle) { result.Urls.Clear(); result.IsGallery = false; result.Width = result.Height = 0; }
             else if (result.IsGallery) { result.Urls.Clear(); result.Width = result.Height = 0; }
             else reader.Sort();
             return result;
@@ -462,6 +486,55 @@ namespace ClipSave
                     mime == "music" || mime == "mp3" || mime == "m4a";
             }
 
+            public bool ArticleResponse(string body)
+            {
+                var root = ReadValue(body.TrimStart(), 0) as Map;
+                var post = Get(root, "aweme_detail", "awemeDetail") as Map;
+                if (Str(root, "status_code", "statusCode") != "0" || Blocked(root) ||
+                    Str(post, "aweme_id", "awemeId") != id) return false;
+                Walk(post);
+                if (result.Unavailable) result.MatchedPost = null;
+                return result.Unavailable || (result.IsArticle && result.ArticleBody.Length > 0);
+            }
+
+            Map ArticleObject(object value)
+            {
+                if (value is Map) return (Map)value;
+                string data = value as string;
+                if (String.IsNullOrWhiteSpace(data) || data.Length > 2 * 1024 * 1024) return null;
+                return ReadValue(data.TrimStart(), 0) as Map;
+            }
+
+            void Article(Map post, Map article)
+            {
+                result.IsArticle = true;
+                result.IsGallery = false;
+                result.Urls.Clear();
+                if (article == null) return;
+                string key = Str(article, "article_id", "articleId");
+                if (key.Length > 0 && key != id) return;
+                if (Blocked(article) || Blocked(Get(article, "status") as Map) ||
+                    ErrorStatus(article) || ErrorStatus(post) || Flag(post, "is_partial", "isPartial"))
+                { result.Unavailable = true; return; }
+                var content = ArticleObject(Get(article, "article_content", "articleContent"));
+                if (content == null) return;
+                if (Blocked(content) || Flag(article, "has_more", "hasMore", "is_partial", "isPartial")
+                    || Flag(content, "has_more", "hasMore", "is_partial", "isPartial"))
+                { result.Unavailable = true; return; }
+                string markdown = Get(content, "markdown") as string;
+                if (String.IsNullOrWhiteSpace(markdown) || markdown.Length > 1024 * 1024 ||
+                    markdown.IndexOf('\0') >= 0 || markdown.Length <= result.ArticleBody.Length) return;
+                result.ArticleBody = markdown;
+                result.Title = (Get(article, "article_title", "articleTitle") as string ?? "").Trim();
+                if (result.Title.Length == 0) result.Title = "抖音文章";
+                result.ArticleAuthor = Get(Get(post, "author") as Map, "nickname", "nickName") as string ?? "";
+                result.Photos.Clear();
+                var meta = ArticleObject(Get(article, "fe_data", "feData"));
+                var images = Get(content, "image_list", "imageList", "images") as IList ??
+                    Get(meta, "image_list", "imageList") as IList;
+                if (images != null && images.Count <= 512) Gallery(images, false);
+            }
+
             void Walk(object value)
             {
                 if (result.Unavailable) return;
@@ -482,6 +555,9 @@ namespace ClipSave
                     return;
                 }
                 bool matchedPost = Str(obj, "aweme_id", "awemeId", "itemId", "item_id") == id;
+                var direct = Get(obj, "aweme_detail", "awemeDetail") as Map;
+                if (direct != null && Str(direct, "aweme_id", "awemeId") == id && (Blocked(obj) || ErrorStatus(obj)))
+                { result.Unavailable = true; return; }
                 if (matchedPost || (Get(obj, "aweme_id", "awemeId", "itemId", "item_id") == null && Str(obj, "id") == id))
                 {
                     var video = Get(obj, "video") as Map;
@@ -493,6 +569,26 @@ namespace ClipSave
                         Blocked(Get(obj, "video_control", "videoControl") as Map) ||
                         Blocked(Get(obj, "aweme_control", "awemeControl") as Map))
                     { result.Unavailable = true; return; }
+                    var article = Get(obj, "article_info", "articleInfo") as Map;
+                    bool longArticle = type == "163" || Str(obj, "filter_reason", "filterReason") == "long_article_low_version" ||
+                        (article != null && Get(article, "article_content", "articleContent") != null);
+                    // Generic nested "id" values can identify audio or thumbnails.
+                    // Only a matching post identifier can supply profile metadata.
+                    if (matchedPost && !ErrorStatus(obj) && !Blocked(article) && !Blocked(Get(article, "status") as Map))
+                    {
+                        bool known = type.Length > 0 || gallery || video != null || article != null ||
+                            Flag(obj, "is_long_article", "isLongArticle", "is_text_post", "isTextPost", "is_text_only", "isTextOnly",
+                                "is_live_photo", "isLivePhoto", "has_live_photo", "hasLivePhoto") ||
+                            Get(obj, "text_post_info", "textPostInfo") is Map;
+                        if (longArticle || (known && !result.IsArticle && (gallery || result.MatchedPost == null)))
+                            result.MatchedPost = obj;
+                    }
+                    if (matchedPost && longArticle)
+                    {
+                        Article(obj, article);
+                        return;
+                    }
+                    if (result.IsArticle) return;
                     if (result.Title.Length == 0 && (gallery || video != null))
                         result.Title = Str(obj, "desc", "caption", "title").Trim();
                     if (gallery)
@@ -575,7 +671,7 @@ namespace ClipSave
                 return null;
             }
 
-            void Gallery(IList images)
+            void Gallery(IList images, bool includeMotion = true)
             {
                 // Preserve holes and duplicates to keep live clips aligned with the visible slide number.
                 // Reject an oversized array as a unit rather than silently truncating it.
@@ -595,7 +691,7 @@ namespace ClipSave
                         var hint = Rank(map, null);
                         photo.Original = hint.Native; photo.Width = hint.Width; photo.Height = hint.Height;
                     }
-                    if (map != null) Live(map, photo);
+                    if (includeMotion && map != null) Live(map, photo, id);
                 }
                 result.Photos = PhotoInfo.Merge(result.Photos, items);
             }
@@ -657,7 +753,7 @@ namespace ClipSave
                 ranks[url] = MediaQuality.Combine(prior, quality);
             }
 
-            void Live(Map image, PhotoInfo photo)
+            internal static void Live(Map image, PhotoInfo photo, string id)
             {
                 object video = Get(image, "video", "motion", "live_photo_video", "livePhotoVideo", "live_video", "liveVideo");
                 object meta = Get(image, "live_photo_info", "livePhotoInfo", "live_photo", "livePhoto");

@@ -8,13 +8,67 @@ using Map = System.Collections.Generic.IDictionary<string, object>;
 
 namespace ClipSave
 {
+    internal enum PostKind { Other, Video, Gallery, LivePhoto, Article, Text }
+
     internal sealed class ProfilePost
     {
         public string Id, Title, Cover, Duration;
-        public bool IsGallery;
+        public PostKind Kind;
+        public bool Confirmed;
+
+        // Motion photos still use the normal album page for downloads.
+        public bool IsGallery
+        {
+            get { return Kind == PostKind.Gallery || Kind == PostKind.LivePhoto; }
+            set
+            {
+                if (value && !IsGallery) ApplyKind(PostKind.Gallery, false);
+                else if (!value && IsGallery) ApplyKind(PostKind.Other, false);
+            }
+        }
+        public bool IsArticle
+        {
+            get { return Kind == PostKind.Article; }
+            set
+            {
+                if (value) ApplyKind(PostKind.Article, true);
+                else if (IsArticle) ApplyKind(PostKind.Other, false);
+            }
+        }
+        public bool ApplyKind(PostKind kind, bool confirmed)
+        {
+            confirmed = confirmed && kind != PostKind.Other;
+            if (Kind == kind && Confirmed == confirmed) return false;
+            Kind = kind;
+            Confirmed = confirmed;
+            return true;
+        }
+
+        // A slideshow can include a generated video. Prefer the more
+        // specific record when the same work appears on overlapping pages.
+        static int Specificity(PostKind kind)
+        {
+            switch (kind)
+            {
+                case PostKind.Article: return 5;
+                case PostKind.Text: return 4;
+                case PostKind.LivePhoto: return 3;
+                case PostKind.Gallery: return 2;
+                case PostKind.Video: return 1;
+                default: return 0;
+            }
+        }
+        public bool MergeKind(ProfilePost other)
+        {
+            if (other == null || String.IsNullOrEmpty(Id) || Id != other.Id || other.Kind == PostKind.Other)
+                return false;
+            if (Confirmed && !other.Confirmed) return false;
+            if (Confirmed == other.Confirmed && Specificity(other.Kind) <= Specificity(Kind)) return false;
+            return ApplyKind(other.Kind, other.Confirmed);
+        }
         public string Link
         {
-            get { return "https://www.douyin.com/" + (IsGallery ? "note/" : "video/") + Id; }
+            get { return "https://www.douyin.com/" + (IsArticle ? "article/" : IsGallery ? "note/" : "video/") + Id; }
         }
     }
 
@@ -28,6 +82,7 @@ namespace ClipSave
     internal static class ProfileData
     {
         const int Limit = 4 * 1024 * 1024;
+        const int MetadataLimit = 16 * 1024 * 1024;
         const string Invalid = "未能读取主页作品列表，请稍后重试。";
         static readonly Regex PostId = new Regex(@"\A[0-9]{15,21}\z");
         static readonly Regex CursorId = new Regex(@"\A[0-9]{1,21}\z");
@@ -41,7 +96,8 @@ namespace ClipSave
         };
         static readonly string[] Permit = { "allow_play", "allowPlay", "can_play", "canPlay", "is_public", "isPublic" };
         static readonly string[] Controls = { "status", "video_control", "videoControl", "aweme_control",
-            "awemeControl", "play_addr", "playAddr", "pay_info", "payInfo", "image_post_info", "imagePostInfo" };
+            "awemeControl", "play_addr", "playAddr", "pay_info", "payInfo", "image_post_info", "imagePostInfo",
+            "image_data", "imageData", "text_post_info", "textPostInfo" };
 
         static object Get(Map source, params string[] names)
         {
@@ -63,13 +119,21 @@ namespace ClipSave
             return s == "1" || s.Equals("true", StringComparison.OrdinalIgnoreCase);
         }
 
-        static bool Restricted(Map source)
+        static bool Off(object value)
+        {
+            string s = Text(value);
+            return s == "0" || s.Equals("false", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool Restricted(Map source, bool image = false)
         {
             if (source == null) return false;
             object value;
             foreach (string key in Restrict)
                 if (source.TryGetValue(key, out value) && value != null)
                 {
+                    // Top-level is_live means a stream. On a slide it is a motion photo.
+                    if (image && (key == "is_live" || key == "isLive")) continue;
                     string flag = Text(value).Trim();
                     if (flag.Length != 0 && flag != "0" && !flag.Equals("false", StringComparison.OrdinalIgnoreCase)) return true;
                 }
@@ -78,13 +142,13 @@ namespace ClipSave
             return false;
         }
 
-        static bool Blocked(Map source)
+        static bool Blocked(Map source, bool image = false)
         {
             if (source == null) return false;
-            if (Restricted(source)) return true;
+            if (Restricted(source, image)) return true;
             object value;
             foreach (string key in Controls)
-                if (source.TryGetValue(key, out value) && Restricted(value as Map)) return true;
+                if (source.TryGetValue(key, out value) && Restricted(value as Map, key.StartsWith("image", StringComparison.Ordinal))) return true;
             return false;
         }
 
@@ -99,16 +163,105 @@ namespace ClipSave
             return true;
         }
 
-        static IList Images(Map post)
+        static IEnumerable<IList> ImageLists(Map post)
         {
-            foreach (var group in new[] { post, Get(post, "image_post_info", "imagePostInfo") as Map })
+            foreach (var group in new[] { post, Get(post, "image_post_info", "imagePostInfo") as Map,
+                Get(post, "image_data", "imageData") as Map })
                 if (group != null)
-                    foreach (string key in new[] { "images", "image_infos", "imageInfos", "image_list", "imageList" })
+                    foreach (string key in new[] { "images", "image_infos", "imageInfos", "image_list", "imageList",
+                        "no_watermark_image_list", "noWatermarkImageList" })
                     {
                         var list = Get(group, key) as IList;
-                        if (list != null && list.Count > 0) return list;
+                        if (list != null && list.Count > 0) yield return list;
                     }
-            return null;
+        }
+
+        static Map ArticleInfo(Map post)
+        {
+            var info = Get(post, "article_info", "articleInfo") as Map;
+            string articleId = Text(Get(info, "article_id", "articleId"));
+            if (articleId.Length != 0 && articleId != Text(Get(post, "aweme_id", "awemeId", "item_id", "itemId"))) return null;
+            return info;
+        }
+
+        static bool Excluded(Map post, Map article)
+        {
+            string type = Text(Get(post, "aweme_type", "awemeType"));
+            return post == null || type == "101" || type.Equals("live", StringComparison.OrdinalIgnoreCase) ||
+                Blocked(post) || Blocked(Get(post, "video") as Map) || Blocked(article) ||
+                Blocked(Get(post, "text_post_info", "textPostInfo") as Map);
+        }
+
+        internal static PostKind Classify(Map post, out bool confirmed)
+        {
+            var article = ArticleInfo(post);
+            confirmed = false;
+            if (Excluded(post, article)) return PostKind.Other;
+            IList images;
+            return Classify(post, article, out confirmed, out images);
+        }
+
+        static bool VideoSource(Map video)
+        {
+            if (video == null || On(Get(video, "is_audio", "isAudio")) || On(Get(video, "audio_only", "audioOnly")))
+                return false;
+            var play = Get(video, "play_addr", "playAddr") as Map;
+            if (Playback.PublicStream(Get(video, "video_id", "videoId") as string) != null ||
+                Playback.PublicStream(Get(play, "uri") as string) != null) return true;
+            var urls = Get(play, "url_list", "urlList") as IList;
+            return urls != null && urls.Count > 0 && !String.IsNullOrWhiteSpace(urls[0] as string);
+        }
+
+        // No guessing from the caption, thumbnail, a generic text field, or
+        // the absence of a video. A /video/ link may point at a long article.
+        static PostKind Classify(Map post, Map article, out bool confirmed, out IList images)
+        {
+            string type = Text(Get(post, "aweme_type", "awemeType")).ToLowerInvariant();
+            bool isArticle = type == "163" || type == "article" || On(Get(post, "is_long_article", "isLongArticle")) ||
+                Text(Get(post, "filter_reason", "filterReason")) == "long_article_low_version" ||
+                Text(Get(article, "article_id", "articleId")).Length > 0 ||
+                !String.IsNullOrWhiteSpace(Get(article, "article_title", "articleTitle") as string) ||
+                Get(article, "article_content", "articleContent") != null;
+            var text = Get(post, "text_post_info", "textPostInfo") as Map;
+            bool isText = type == "text" || On(Get(post, "is_text_post", "isTextPost")) ||
+                On(Get(post, "is_text_only", "isTextOnly")) ||
+                !String.IsNullOrWhiteSpace(Get(text, "text", "content") as string);
+
+            images = null;
+            bool stills = true;
+            var album = Get(post, "image_post_info", "imagePostInfo", "image_data", "imageData") as Map;
+            bool live = On(Get(post, "is_live_photo", "isLivePhoto")) || On(Get(post, "has_live_photo", "hasLivePhoto")) ||
+                On(Get(album, "is_live_photo", "isLivePhoto", "is_live", "isLive")) || On(Get(album, "has_live_photo", "hasLivePhoto"));
+            foreach (var list in ImageLists(post))
+            {
+                if (images == null) images = list;
+                if (isArticle || isText || live) break;
+                foreach (object item in list)
+                {
+                    var photo = item as Map;
+                    if (photo == null || Blocked(photo, true)) { stills = false; continue; }
+                    if (PageParser.IsLiveImage(photo)) { live = true; break; }
+                    if (!Off(Get(photo, "is_live_photo", "isLivePhoto", "is_live", "isLive", "live_photo_type", "livePhotoType")))
+                        stills = false;
+                }
+            }
+            confirmed = true;
+            if (isArticle) return PostKind.Article;
+            if (isText) return PostKind.Text;
+            if (live) return PostKind.LivePhoto;
+            if (type == "68" || type == "150" || images != null || On(Get(post, "is_gallery_hint")))
+            {
+                // A list of still previews alone cannot rule out motion.
+                confirmed = (images != null && stills) || Off(Get(post, "has_live_photo", "hasLivePhoto")) ||
+                    Off(Get(album, "has_live_photo", "hasLivePhoto"));
+                return PostKind.Gallery;
+            }
+            var video = Get(post, "video") as Map;
+            if (type == "0" || type == "video" || VideoSource(video)) return PostKind.Video;
+
+            confirmed = false;
+            if (On(Get(post, "is_video_hint")) || (type.Length == 0 && Duration(video).Length > 0)) return PostKind.Video;
+            return PostKind.Other;
         }
 
         static string Cover(object item)
@@ -143,7 +296,7 @@ namespace ClipSave
             foreach (object image in images)
             {
                 var map = image as Map;
-                if (Blocked(map)) continue;
+                if (Blocked(map, true)) continue;
                 url = Cover(Get(map, "thumbnail", "thumb_image", "thumbImage", "display_image", "displayImage"));
                 if (url.Length == 0) url = Cover(image);
                 if (url.Length != 0) return url;
@@ -161,11 +314,21 @@ namespace ClipSave
 
         internal static ProfilePage Parse(string json, string expectedUser)
         {
-            if (String.IsNullOrWhiteSpace(json) || json.Length > Limit) throw new UserError(Invalid);
+            return Parse(json, expectedUser, Limit);
+        }
+
+        internal static ProfilePage ParseMetadata(string json, string expectedUser)
+        {
+            return Parse(json, expectedUser, MetadataLimit);
+        }
+
+        static ProfilePage Parse(string json, string expectedUser, int limit)
+        {
+            if (String.IsNullOrWhiteSpace(json) || json.Length > limit) throw new UserError(Invalid);
             Map root;
             try
             {
-                var parser = new JavaScriptSerializer { MaxJsonLength = Limit, RecursionLimit = 64 };
+                var parser = new JavaScriptSerializer { MaxJsonLength = limit, RecursionLimit = 64 };
                 root = parser.DeserializeObject(json.TrimStart('\uFEFF')) as Map;
             }
             // Serializer errors may contain signed URLs or parts of the response.
@@ -181,23 +344,35 @@ namespace ClipSave
             string cursor = Text(Get(root, "max_cursor", "maxCursor"));
             var page = new ProfilePage { Cursor = CursorId.IsMatch(cursor) ? cursor : "" };
             page.HasMore = On(Get(root, "has_more", "hasMore")) && page.Cursor.TrimStart('0').Length != 0;
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var seen = new Dictionary<string, ProfilePost>(StringComparer.Ordinal);
             foreach (object entry in list)
             {
                 var post = entry as Map;
                 string id = Get(post, "aweme_id", "awemeId") as string;
                 if (id == null || !PostId.IsMatch(id) || !SameAuthor(Get(post, "author") as Map, expectedUser)) continue;
                 var video = Get(post, "video") as Map;
-                string type = Text(Get(post, "aweme_type", "awemeType"));
-                if (type == "101" || type.Equals("live", StringComparison.OrdinalIgnoreCase) ||
-                    Blocked(post) || Blocked(video) || !seen.Add(id)) continue;
-                var images = Images(post);
-                bool gallery = type == "68" || type == "150" || images != null;
-                string title = (Get(post, "desc", "caption", "title") as string ?? "").Trim();
-                page.Posts.Add(new ProfilePost {
-                    Id = id, Title = title, IsGallery = gallery, Cover = Thumbnail(video, images),
-                    Duration = gallery ? (images == null ? "图文" : images.Count + " 张") : Duration(video)
-                });
+                var articleInfo = ArticleInfo(post);
+                if (Excluded(post, articleInfo)) continue;
+                string articleTitle = (Get(articleInfo, "article_title", "articleTitle") as string ?? "").Trim();
+                IList images;
+                bool confirmed;
+                var kind = Classify(post, articleInfo, out confirmed, out images);
+                bool gallery = kind == PostKind.Gallery || kind == PostKind.LivePhoto;
+                string title = articleTitle.Length != 0 ? articleTitle :
+                    (Get(post, "desc", "caption", "title") as string ?? "").Trim();
+                var item = new ProfilePost {
+                    Id = id, Title = title, Kind = kind, Confirmed = confirmed, Cover = Thumbnail(video, images),
+                    Duration = kind == PostKind.Video ? Duration(video) : !gallery ? "" :
+                        images != null ? images.Count + " 张" : kind == PostKind.LivePhoto ? "实况" : "图文"
+                };
+                ProfilePost prior;
+                if (seen.TryGetValue(id, out prior))
+                {
+                    if (prior.MergeKind(item)) prior.Duration = item.Duration;
+                    continue;
+                }
+                seen.Add(id, item);
+                page.Posts.Add(item);
             }
             return page;
         }

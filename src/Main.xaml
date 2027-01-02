@@ -1,7 +1,7 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="拾映 1.9.6 · 抖音作品保存" Width="640" Height="720" ResizeMode="CanMinimize"
+        Title="拾映 1.9.8 · 抖音作品保存" Width="640" Height="720" ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen" WindowStyle="None" Background="#F6F7FC"
         FontFamily="Microsoft YaHei UI" Foreground="#20223D" FontSize="14"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" SnapsToDevicePixels="True">
@@ -105,7 +105,7 @@
             </Grid>
             <TextBlock Margin="9,0,0,0" VerticalAlignment="Center" FontSize="16" FontWeight="Bold" Text="拾映"/>
             <Border Margin="9,0,0,0" VerticalAlignment="Center" Background="#E4E4FE" CornerRadius="5" Padding="7,1">
-                <TextBlock Foreground="#5551B7" FontSize="12" FontFamily="Segoe UI" Text="1.9.6"/>
+                <TextBlock Foreground="#5551B7" FontSize="12" FontFamily="Segoe UI" Text="1.9.8"/>
             </Border>
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,12,0" shell:WindowChrome.IsHitTestVisibleInChrome="True">
@@ -136,7 +136,7 @@
         <Grid x:Name="Dashboard">
         <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="32,66,0,0">
             <TextBlock FontSize="30" FontWeight="Bold" Foreground="#1D2040">抖音作品<Run Foreground="#5A50E6">保存</Run></TextBlock>
-            <TextBlock Foreground="#5D6182" Margin="1,8,0,0" Text="单条作品直接保存，博主主页可勾选批量下载"/>
+            <TextBlock Foreground="#5D6182" Margin="1,8,0,0" Text="从主页按类型挑选视频、图文、实况和文章"/>
         </StackPanel>
 
         <!-- Stacked player and download badge. All shapes are vectors. -->

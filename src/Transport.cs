@@ -39,13 +39,23 @@ namespace ClipSave
         VideoInfo ReadSessionGallery(string id, CancellationToken token);
     }
 
+    internal interface IPublicArticle
+    {
+        VideoInfo ReadArticle(string id, CancellationToken token);
+    }
+
     // HTTP transfers always use their own fresh cookie jar. A separate
     // browser can optionally look for alternate renditions of a public post.
-    internal sealed class Transport : ITransport, IPublicGallery, ISessionGallery
+    internal sealed class Transport : ITransport, IPublicGallery, ISessionGallery, IPublicArticle
     {
         const string Mobile = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
         const string Desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
         readonly CookieContainer cookies = new CookieContainer();
+
+        public VideoInfo ReadArticle(string id, CancellationToken token)
+        {
+            return PublicProfile.ReadPublicArticle(id, token);
+        }
 
         public VideoInfo ReadGallery(string id, CancellationToken token)
         {

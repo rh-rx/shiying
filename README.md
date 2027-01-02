@@ -1,9 +1,11 @@
 <p align="center">
-  <img src="docs/images/cover.png" width="100%" alt="拾映 1.9.6，Windows 版抖音作品保存工具">
+  <img src="docs/images/cover.png" width="100%" alt="拾映 1.9.8 · 按类型筛选抖音作品，保存视频、图文、实况和长文章">
 </p>
 
 <p align="center">
-  <a href="https://github.com/rh-rx/shiying/releases/download/v1.9.6/Shiying-1.9.6.exe"><strong>下载 Windows 版 1.9.6</strong></a>　·　
+  <a href="https://github.com/rh-rx/shiying/releases/download/v1.9.8/Shiying-1.9.8.exe"><strong>下载 Windows 版 1.9.8</strong></a>　·　
+  <a href="docs/guide.md#types">核验作品类型</a>　·　
+  <a href="docs/guide.md#article">保存文章</a>　·　
   <a href="#start">快速开始</a>　·　
   <a href="#batch">批量保存演示</a>　·　
   <a href="docs/screenshots.md">界面截图</a>　·　
@@ -14,17 +16,22 @@
 
 # 拾映 Shiying
 
-拾映是一款 Windows 桌面工具。粘贴一段抖音分享文案，就能把视频保存到电脑，或将一组图文按顺序打包成 ZIP。想从同一位博主的主页挑几条作品，可以先按序号、类型和标题筛选，再勾选下载。
+拾映是一款 Windows 桌面工具。粘贴一段抖音分享文案，就能保存视频、图文、实况照片和公开长文章。想从同一位博主的主页挑几条作品，可以先按序号、类型和标题筛选，再勾选下载。
 
-**1.9.6 默认将静态图片保存为 JPEG 或 PNG。** 图片和实况视频分别比较画质。同尺寸优先直接保留平台提供的 JPEG 或 PNG。在拾映登录过抖音的用户还可以勾选[用已保存的登录复查画质](docs/guide.md#review)。打开[画质详情](docs/guide.md#quality)能看到复查结果和实际保存尺寸。
+**1.9.8 新增[作品分类与核验](docs/guide.md#types)。** 在「全部」下查看已加载的作品，或按视频、图文、实况、文章、文字、其他筛选。每类都显示数量。点「核验类型」可检查待核验的条目。读到末页后，如果列表比主页显示的总数少，拾映会提示差额。
+
+[![拾映 1.9.8 的作品选择窗口，按类型查看数量并核验待确认的作品](docs/images/22-types.png)](docs/guide.md#types)
+
+**静态图片默认保存为 JPEG 或 PNG。** 图片和实况视频分别比较画质。同尺寸优先直接保留平台提供的 JPEG 或 PNG。在拾映登录过抖音的用户还可以勾选[用已保存的登录复查画质](docs/guide.md#review)。打开[画质详情](docs/guide.md#quality)能看到复查结果和实际保存尺寸。
 
 <a id="start"></a>
 ## 快速开始
 
-- **直接运行**　下载 [Shiying-1.9.6.exe](https://github.com/rh-rx/shiying/releases/download/v1.9.6/Shiying-1.9.6.exe)，双击即可启动。[离线教程](https://github.com/rh-rx/shiying/releases/download/v1.9.6/Shiying-1.9.6-Guide.html)　·　[截图包](https://github.com/rh-rx/shiying/releases/download/v1.9.6/Shiying-1.9.6-Screenshots.zip)　·　[版本说明与校验清单](https://github.com/rh-rx/shiying/releases/tag/v1.9.6)
+- **直接运行**　下载 [Shiying-1.9.8.exe](https://github.com/rh-rx/shiying/releases/download/v1.9.8/Shiying-1.9.8.exe)，双击即可启动。升级时请先关闭旧版。
+- **配套文件**　[离线教程](https://github.com/rh-rx/shiying/releases/download/v1.9.8/Shiying-1.9.8-Guide.html)　·　[截图包](https://github.com/rh-rx/shiying/releases/download/v1.9.8/Shiying-1.9.8-Screenshots.zip)　·　[版本说明](https://github.com/rh-rx/shiying/releases/tag/v1.9.8)　·　[SHA-256 校验清单](https://github.com/rh-rx/shiying/releases/download/v1.9.8/SHA256SUMS.txt)
 - **从源码运行**　完整解压源码包，双击 `build.cmd`，编译完成后运行 `build\Shiying.exe`。
 
-适用于 Windows 10 / 11，需要 .NET Framework 4.8 或更高的 4.x 版本。读取博主主页和核对网页版画质需要 Chrome 或 Edge。
+适用于 Windows 10 / 11，需要 .NET Framework 4.8 或更高的 4.x 版本。读取主页、核对网页版画质或从公开网页补取文章正文时，需要 Chrome 或 Edge。
 
 1. 在抖音点 **分享 → 复制链接**，整段文案可以保留。
 2. 在拾映按 <kbd>Ctrl</kbd> + <kbd>V</kbd>，确认保存位置。首次使用默认存入「下载」文件夹。
@@ -32,6 +39,7 @@
 
 | 想做什么 | 怎么选 | 会得到什么 |
 | --- | --- | --- |
+| 保存长文章 | 粘贴单条作品分享文案，无需切换格式 | UTF-8 文本，或含正文和插图的 ZIP |
 | 日常保存高清图片和实况 | **推荐保存** ＋ **全部**（默认） | 静态图为 JPEG 或 PNG，保留实况视频，动态 WebP 转 GIF |
 | 保留平台提供的文件 | **原样保存** ＋ **全部** | MP4 或 MOV 视频，图文 ZIP 里可能有 WebP |
 | 让图片更容易打开 | **兼容格式** → **自动** | 静态 WebP 转为 PNG，动态 WebP 转为 GIF |
@@ -44,27 +52,30 @@
 <a id="batch"></a>
 ## 从博主主页挑选作品
 
-例如，想保存主页第 **16 至 20** 条中的所有图文，可以这样操作。
+例如，想从主页第 **16 至 20** 条中挑选图文，可以这样操作。
 
 1. 粘贴主页链接，点 **识别并保存**。首次最多预览 15 条，无需登录。
 2. 点 **加载更多 → 自定义序号**，填入 `16` 和 `20`，点 **读取作品**。也可以直接选 **全部作品**。
-3. 切换到 **图文**，点 **全选当前列表**，核对底部已选数量后点 **下载所选**。
+3. 有条目标为 **待核验** 时，可先点 **核验类型**。切换到 **图文**，点 **全选当前列表**。若还想保存含实况照片的作品，切换到 **实况** 再选一次。
+4. 核对底部已选数量后点 **下载所选**。同一组里有普通照片和实况照片时，整条作品只计入「实况」。
 
-[![使用示例数据演示主页批量保存。第 16 至 20 条中有两条图文，分别是第 17 条和第 20 条。](docs/images/walkthrough.gif)](docs/screenshots.md#walkthrough)
+下方动图沿用 1.9.6 的演示数据，展示选择序号范围与勾选的过程。[查看 1.9.8 的分类与计数说明](docs/guide.md#types)
+
+[![1.9.6 示例数据演示主页批量保存。第 16 至 20 条中有两条图文，分别是第 17 条和第 20 条。](docs/images/walkthrough.gif)](docs/screenshots.md#walkthrough)
 
 **切换筛选条件会保留之前的勾选。** 如果只想下载当前结果，先点「清空选择」，再点「全选当前列表」。也可以按 <kbd>Ctrl</kbd> + <kbd>F</kbd> 搜索标题或作品号。
 
 - 抖音要求登录或验证时，拾映才打开专用网页。完成后自动继续读取所选范围。网络异常时可重试，已经读到的作品和勾选会保留。
-- 读取列表不会下载作品。实际可读数量取决于平台返回的内容。单条保存失败时，批量任务会继续处理下一条。
+- 读取列表和核验类型都不会自动保存作品。实际可读数量取决于平台返回的内容。「文字」与「其他」可用于查找作品，暂不保证能下载。单条保存失败时，批量任务会继续处理下一条。
 - 已经有多个作品网址？可直接粘贴多行完整作品直链，或[导入 UTF-8 文本清单](docs/guide.md#post-list)。拾映会按作品号去重。
 
 ## 程序界面
 
 | 选择保存格式 | 搜索和勾选作品 |
 | :---: | :---: |
-| [![兼容格式，可选 JPEG、PNG 或自动，也可限定只保存实况项](docs/images/09-compatible.png)](docs/images/09-compatible.png) | [![从作品列表中勾选视频和图文](docs/images/07-profile.png)](docs/images/07-profile.png) |
+| [![兼容格式，可选 JPEG、PNG 或自动，也可限定只保存实况项](docs/images/09-compatible.png)](docs/images/09-compatible.png) | [![筛选并勾选文章](docs/images/20-articles.png)](docs/images/20-articles.png) |
 
-[查看全部 16 张界面截图 →](docs/screenshots.md)　截图来自拾映 1.9.6，使用本地演示数据。
+[查看全部 22 张界面截图 →](docs/screenshots.md)　上方的保存格式示例来自 1.9.6，文章筛选示例来自 1.9.7。[查看 1.9.8 的主窗口和作品选择窗口](docs/screenshots.md#types)
 
 ## 实况照片和画质
 

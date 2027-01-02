@@ -20,6 +20,11 @@ namespace ClipSave
         ProfilePage Load(string cursor, CancellationToken token);
     }
 
+    internal interface IPostVerifier
+    {
+        void Verify(IList<ProfilePost> posts, Action<int,int> progress, CancellationToken token);
+    }
+
     internal interface IProfileBrowser
     {
         bool IsOpen { get; }
@@ -40,10 +45,15 @@ namespace ClipSave
         public SignInRequired() : base("抖音要求登录或验证。请点击「加载更多」重试。") { }
     }
 
-    // Only the anonymous preview uses a temporary profile. The background
+    // Previews and public article pages use a temporary profile. The background
     // reader and interactive sign-in window take turns using the same store.
-    internal sealed class PublicProfile : IProfile, IProfileBrowser, IWorksStatus
+    internal sealed class PublicProfile : IProfile, IProfileBrowser, IWorksStatus, IPostVerifier
     {
+        public void Verify(IList<ProfilePost> posts, Action<int,int> progress, CancellationToken token)
+        {
+            PostVerifier.Verify(posts, progress, token);
+        }
+
         readonly string user, share;
         public string Name { get; private set; }
         public int Total { get; private set; }
@@ -57,7 +67,11 @@ namespace ClipSave
         string requestId;
         bool listFinished;
         bool desktop, startAtTop;
-        readonly HashSet<string> listedIds = new HashSet<string>();
+        ArticleResponses articleResponses;
+        bool article { get { return articleResponses != null; } }
+        readonly Dictionary<string,ProfilePost> listed = new Dictionary<string,ProfilePost>();
+        readonly Dictionary<string,ProfilePost> evidence = new Dictionary<string,ProfilePost>();
+        WorksResponses worksResponses;
         public PublicProfile(string id, Uri original = null)
         {
             if (!Regex.IsMatch(id ?? "", @"\A[A-Za-z0-9_-]{6,180}\z")) throw new UserError("博主主页链接无效。");
@@ -86,6 +100,11 @@ namespace ClipSave
         // prompts, timeouts and profile contention all leave public data intact.
         internal static VideoInfo ReadSessionGallery(string id, CancellationToken token)
         {
+            return InspectSlides(id, token, true);
+        }
+
+        internal static VideoInfo InspectSlides(string id, CancellationToken token, bool signedIn)
+        {
             token.ThrowIfCancellationRequested();
             if (!Regex.IsMatch(id ?? "", @"\A[0-9]{15,21}\z")) return null;
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -94,9 +113,11 @@ namespace ClipSave
                 limit.CancelAfter(18000);
                 try
                 {
-                    reader.Launch(null, limit.Token, review:true);
+                    string path=signedIn ? null : PublicGallery.Browsers().FirstOrDefault();
+                    if(!signedIn && path==null)return null;
+                    reader.Launch(path, limit.Token, review:true, guest:!signedIn);
                     if (!reader.IsOpen) return null;
-                    string expression = SessionSlides.Replace("POST_ID", id);
+                    string expression = SessionSlides.Replace("POST_ID", id).Replace("REQUIRE_LOGIN",signedIn?"true":"false");
                     for (int i = 0; i < 32; ++i)
                     {
                         Pause(270, limit.Token);
@@ -130,7 +151,7 @@ namespace ClipSave
      if(!body.startsWith('['))continue;
      const row=JSON.parse(body);
      const active=row?.[0]?.[3]?.user?.isLogin;
-     if(active===false)return 'skip';
+     if(REQUIRE_LOGIN && active===false)return 'skip';
      if(active===true)signedIn=true;
      const record=row?.[3]?.aweme;
      if(String(record?.detail?.awemeId)===id && Array.isArray(record.detail.images)){
@@ -139,7 +160,7 @@ namespace ClipSave
      }
    }catch{}
  }
- if(!signedIn || !item)return '';
+ if((REQUIRE_LOGIN && !signedIn) || !item)return '';
  const value={};
  for(const field of ['awemeId','awemeType','images','status','awemeControl','videoControl',
    'isPrivate','isDelete','isProhibited','isEncrypted','isDrm','needLogin','isPay','isPreview',
@@ -150,11 +171,139 @@ namespace ClipSave
  return result.length<=2097152?result:'skip';
 })()";
 
-        void Launch(string path, CancellationToken token, bool interactive=false, bool review=false)
+        // Different page components can load the same detail concurrently.
+        // Track each response until completion, even when another request fails.
+        internal sealed class ArticleResponses
+        {
+            readonly string id;
+            readonly HashSet<string> pending = new HashSet<string>();
+            readonly Queue<string> ready = new Queue<string>();
+            bool requested, denied, scriptFailed, reloaded;
+            public ArticleResponses(string id) { this.id = id; }
+
+            bool IsDetail(Map request)
+            {
+                Uri u;
+                return Uri.TryCreate(Str(request, "url"), UriKind.Absolute, out u)
+                    && u.Scheme == "https" && u.IsDefaultPort && u.UserInfo.Length == 0
+                    && u.Host == "www.douyin.com" && u.AbsolutePath == "/aweme/v1/web/aweme/detail/"
+                    && Regex.IsMatch(u.Query, @"(?:\?|&)aweme_id="+Regex.Escape(id)+@"(?:&|$)");
+            }
+
+            // A failed script can leave a blank article page indefinitely.
+            // Retry that page once, never a detail request, denial or challenge.
+            public bool NeedsReload
+            {
+                get { return scriptFailed && !denied && !requested && !reloaded; }
+            }
+            public bool TryReload(string state)
+            {
+                if (!NeedsReload || state != "stalled") return false;
+                reloaded = true;
+                return true;
+            }
+
+            public void Observe(string method, Map data)
+            {
+                string key = Str(data, "requestId");
+                if (key.Length == 0) return;
+                if (method == "Network.requestWillBeSent")
+                {
+                    if (!requested && IsDetail(Get(data, "request") as Map)) requested = true;
+                    return;
+                }
+                if (method == "Network.loadingFailed")
+                {
+                    pending.Remove(key);
+                    if (Str(data,"type") == "Script" &&
+                        Regex.IsMatch(Str(data,"errorText"), @"^net::ERR_(?:NAME_NOT_RESOLVED|CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_TIMED_OUT|TIMED_OUT|INTERNET_DISCONNECTED|NETWORK_CHANGED)$"))
+                        scriptFailed = true;
+                    return;
+                }
+                if (method == "Network.loadingFinished")
+                {
+                    if (pending.Remove(key)) ready.Enqueue(key);
+                    return;
+                }
+                if (method != "Network.responseReceived" || pending.Count + ready.Count >= 16) return;
+                var response = Get(data, "response") as Map;
+                string status = Str(response, "status");
+                if (status == "401" || status == "403" || status == "429") denied = true;
+                if (!IsDetail(response)) return;
+                requested = true;
+                if (status == "200" && Str(response, "mimeType") == "application/json")
+                    pending.Add(key);
+            }
+
+            public string Next() { return ready.Count > 0 ? ready.Dequeue() : null; }
+        }
+
+        // Use the public article view for both shared video links and direct
+        // article links. Never use the saved login or the ordinary profile.
+        internal static VideoInfo ReadPublicArticle(string id, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Regex.IsMatch(id ?? "", @"\A[0-9]{15,21}\z")) return null;
+            var path = PublicGallery.Browsers().FirstOrDefault();
+            if (path == null) throw new UserError("读取公开文章需要 Chrome 或 Edge，请安装后重试。");
+            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token))
+            using (var reader = new PublicProfile(id) { articleResponses=new ArticleResponses(id), desktop=true })
+            {
+                limit.CancelAfter(52000);
+                try
+                {
+                    reader.Launch(path, limit.Token);
+                    bool checkedPage = false;
+                    var elapsed = Stopwatch.StartNew();
+                    for (int i = 0; i < 178; ++i)
+                    {
+                        string request = reader.articleResponses.Next();
+                        if (request == null)
+                        {
+                            Pause(225, limit.Token);
+                            reader.Call("Page.getFrameTree", new {}, limit.Token);
+                            request = reader.articleResponses.Next();
+                            if (request == null && !checkedPage && elapsed.ElapsedMilliseconds >= 16500 &&
+                                reader.articleResponses.NeedsReload)
+                            {
+                                checkedPage = true;
+                                var state = reader.Evaluate(@"(()=>{
+                                    if(location.origin!=='https://www.douyin.com'||location.pathname!=='/article/"+id+@"')return '';
+                                    const text=document.body?.innerText||'';
+                                    if(/登录后|请登录|验证|访问频繁|访问受限|私密|不可见|已删除/.test(text))return '';
+                                    if(document.querySelector('dialog[open],[role=dialog],input[type=password]'))return '';
+                                    return !document.title && text.length<180 ? 'stalled':'';
+                                })()", limit.Token);
+                                if (reader.articleResponses.TryReload(state))
+                                    reader.Call("Page.reload", new {}, limit.Token);
+                            }
+                            if (request == null) continue;
+                        }
+                        var data = reader.Call("Network.getResponseBody", new { requestId=request }, limit.Token);
+                        var body = Str(data, "body");
+                        if (Get(data, "base64Encoded") as bool? == true)
+                            body = Encoding.UTF8.GetString(Convert.FromBase64String(body));
+                        if (String.IsNullOrWhiteSpace(body)) continue;
+                        var post = PageParser.ParseArticleResponse(body, id);
+                        if (post != null) return post;
+                    }
+                }
+                catch (Exception e)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (e is UserError || e is OutOfMemoryException || e is AccessViolationException) throw;
+                    throw new UserError("无法读取公开文章，请确认浏览器和网络正常后重试。");
+                }
+                token.ThrowIfCancellationRequested();
+                return null;
+            }
+        }
+
+        void Launch(string path, CancellationToken token, bool interactive=false, bool review=false, bool guest=false)
         {
             token.ThrowIfCancellationRequested();
             string dir;
-            if(desktop)
+            if(desktop && !article && !guest)
             {
                 // Login stays in a browser-managed profile. Never inspect or
                 // copy cookies, passwords, or the user's usual browser data.
@@ -184,7 +333,7 @@ namespace ClipSave
                 FileName=path,WorkingDirectory=Path.GetDirectoryName(path),UseShellExecute=false,CreateNoWindow=true,
                 WindowStyle=interactive?ProcessWindowStyle.Normal:ProcessWindowStyle.Hidden,
                 Arguments=(interactive?"--new-window ":"--headless ")+
-                    (review?"--blink-settings=imagesEnabled=false ":"")+
+                    (review||article?"--blink-settings=imagesEnabled=false ":"")+
                     (desktop?"--window-size=1152,840 ":"--blink-settings=imagesEnabled=false ")+
                     "--no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-background-mode "+
                     "--disable-background-networking --disable-notifications --mute-audio --autoplay-policy=user-gesture-required "+
@@ -229,13 +378,21 @@ namespace ClipSave
             socket=new ClientWebSocket();
             socket.Options.Proxy=null;
             socket.ConnectAsync(new Uri(ws),token).GetAwaiter().GetResult();
-            if (!desktop)
+            if (article)
+                Call("Network.enable", new {maxResourceBufferSize=4194304,maxTotalBufferSize=12582912,enableDurableMessages=true}, token);
+            else if (desktop && !interactive && !review)
+            {
+                worksResponses = new WorksResponses(user);
+                Call("Network.enable",new {maxResourceBufferSize=8388608,maxTotalBufferSize=25165824},token);
+            }
+            else if (!desktop)
             {
                 Call("Network.enable",new {maxResourceBufferSize=4194304,maxTotalBufferSize=12582912},token);
                 Call("Emulation.setDeviceMetricsOverride",new {width=412,height=915,mobile=true,deviceScaleFactor=2},token);
                 Call("Emulation.setUserAgentOverride",new {userAgent="Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",platform="Linux armv8l"},token);
             }
-            string page=review?"https://www.douyin.com/note/"+user:
+            string page=article?"https://www.douyin.com/article/"+user:
+                review?"https://www.douyin.com/note/"+user:
                 desktop?"https://www.douyin.com/user/"+user:share??"https://www.iesdouyin.com/share/user/"+user+"/";
             Call("Page.navigate",new {url=page},token);
         }
@@ -308,7 +465,18 @@ namespace ClipSave
                 Map obj=Receive(token);
                 if(Convert.ToInt32(Get(obj,"id"))==id)return Get(obj,"result") as Map;
                 var data=Get(obj,"params") as Map;
-                if(data==null || desktop)continue;
+                if(data==null)continue;
+                if(worksResponses!=null)
+                {
+                    worksResponses.Observe(Str(obj,"method"),data);
+                    continue;
+                }
+                if(desktop && !article)continue;
+                if(article)
+                {
+                    articleResponses.Observe(Str(obj,"method"), data);
+                    continue;
+                }
                 if(Str(obj,"method")=="Network.responseReceived")
                 {
                     var response=Get(data,"response") as Map;
@@ -379,10 +547,77 @@ namespace ClipSave
             page.HasMore=more;
             return page;
         }
-        ProfilePage Merge(ProfilePage page)
+        // Only collect the public Works response that this profile view
+        // already requested. No account, recommendation or sign-in responses.
+        internal sealed class WorksResponses
         {
-            page.Posts.RemoveAll(post=>!listedIds.Add(post.Id));
-            if(Total>0 && listedIds.Count>=Total)page.HasMore=false;
+            readonly string creator;
+            readonly HashSet<string> pending = new HashSet<string>();
+            readonly Queue<string> ready = new Queue<string>();
+            internal WorksResponses(string creator) { this.creator=creator; }
+            internal void Observe(string method,Map data)
+            {
+                string id=Str(data,"requestId");
+                if(id.Length==0)return;
+                if(method=="Network.loadingFinished")
+                {
+                    if(pending.Remove(id))ready.Enqueue(id);
+                    return;
+                }
+                if(method=="Network.loadingFailed"){pending.Remove(id);return;}
+                if(method!="Network.responseReceived" || pending.Count+ready.Count>=16)return;
+                var response=Get(data,"response") as Map;
+                Uri uri;
+                if(Str(response,"status")!="200" || Str(response,"mimeType")!="application/json" ||
+                    !Uri.TryCreate(Str(response,"url"),UriKind.Absolute,out uri) ||
+                    uri.Scheme!="https" || !uri.IsDefaultPort || uri.UserInfo.Length!=0 ||
+                    (uri.Host!="www.douyin.com" && uri.Host!="www-hj.douyin.com") ||
+                    uri.AbsolutePath!="/aweme/v1/web/aweme/post/")return;
+                var author=Regex.Matches(uri.Query,@"(?:\?|&)sec_user_id=([^&]*)");
+                if(author.Count==1 && author[0].Groups[1].Value==creator)pending.Add(id);
+            }
+            internal string Next(){return ready.Count==0?null:ready.Dequeue();}
+        }
+
+        void ReadWorksTypes(CancellationToken token)
+        {
+            if(worksResponses==null)return;
+            string request;
+            while((request=worksResponses.Next())!=null)
+            {
+                var response=Call("Network.getResponseBody",new {requestId=request},token);
+                string body=Str(response,"body");
+                if(String.IsNullOrWhiteSpace(body))continue;
+                try
+                {
+                    if(Get(response,"base64Encoded") as bool?==true)
+                        body=Encoding.UTF8.GetString(Convert.FromBase64String(body));
+                    var types=ProfileData.ParseMetadata(body,user);
+                    foreach(var post in types.Posts)
+                    {
+                        // Keep only the type evidence, never the raw response
+                        // or any addresses that accompanied it.
+                        ProfilePost previous;
+                        if(evidence.TryGetValue(post.Id,out previous))previous.MergeKind(post);
+                        else evidence[post.Id]=new ProfilePost{Id=post.Id,Kind=post.Kind,Confirmed=post.Confirmed};
+                        if(listed.TryGetValue(post.Id,out previous))previous.MergeKind(post);
+                    }
+                }
+                catch(UserError){} // The visible cards are still usable.
+                catch(FormatException){}
+            }
+        }
+
+        internal ProfilePage Merge(ProfilePage page)
+        {
+            page.Posts.RemoveAll(post=>{
+                ProfilePost found;
+                if(evidence.TryGetValue(post.Id,out found))post.MergeKind(found);
+                if(listed.TryGetValue(post.Id,out found)){found.MergeKind(post);return true;}
+                listed.Add(post.Id,post);
+                return false;
+            });
+            if(Total>0 && listed.Count>=Total)page.HasMore=false;
             page.Cursor=page.HasMore?(++sequence).ToString(System.Globalization.CultureInfo.InvariantCulture):"";
             return page;
         }
@@ -415,7 +650,7 @@ namespace ClipSave
    if(s)s.scrollTo({top:0,behavior:'instant'});
    return report('reset',false,[],name,total);
  }
- const items=[],seen=new Set();
+ const items=[],seen=new Map();
  let last;
  const zone=root.querySelector('[data-e2e=""scroll-list""]')||root;
  const cards=zone.querySelectorAll('a[href],li[data-aweme-id],[data-e2e=""user-post-item""][data-aweme-id]');
@@ -424,8 +659,8 @@ namespace ClipSave
  const tail=lines.slice(-2).join('');
  if(/登录后查看|请先登录|登录查看更多|登录后可查看更多/.test(tail)){
    const prompt=[...root.querySelectorAll('div,p,span,button,a')].some(n=>
-     !n.closest('li[data-aweme-id],[data-e2e=""user-post-item""],a[href*=""/video/""],a[href*=""/note/""],a[href*=""/slides/""],a[href*=""modal_id=""]')&&
-     !n.querySelector('li,a[href*=""/video/""],a[href*=""/note/""],a[href*=""/slides/""],a[href*=""modal_id=""]')&&
+     !n.closest('li[data-aweme-id],[data-e2e=""user-post-item""],a[href*=""/video/""],a[href*=""/note/""],a[href*=""/slides/""],a[href*=""/article/""],a[href*=""modal_id=""]')&&
+     !n.querySelector('li,a[href*=""/video/""],a[href*=""/note/""],a[href*=""/slides/""],a[href*=""/article/""],a[href*=""modal_id=""]')&&
      /^(请先登录|登录后查看|登录查看更多|登录后可查看更多)/.test(n.innerText?.trim()||'')&&visible(n));
    if(prompt)return report('login');
  }
@@ -436,24 +671,37 @@ namespace ClipSave
    if(!a.getClientRects().length||a.closest('footer,aside,[hidden],[aria-hidden=""true""]'))continue;
    const card=a.closest('li,[data-e2e=""user-post-item""]')||a;
    if(card.querySelector('a[href*=""/user/""]')&&[...card.querySelectorAll('a[href*=""/user/""]')].some(x=>x.pathname?.replace(/\/$/,'')!=='/user/'+user))continue;
-   let id='',gallery=false;
+   let id='',gallery=false,article=false,video=false;
    if(a.matches('a[href]')){
      let u;try{u=new URL(a.href)}catch{continue}
      if(u.origin!=='https://www.douyin.com')continue;
-     const m=u.pathname.match(/^\/(video|note|slides)\/([0-9]{15,21})\/?$/);
-     if(m){id=m[2];gallery=m[1]!=='video'}
+     const m=u.pathname.match(/^\/(video|note|slides|article)\/([0-9]{15,21})\/?$/);
+     if(m){id=m[2];article=m[1]==='article';gallery=m[1]==='note'||m[1]==='slides';video=m[1]==='video'}
      else if(u.pathname.replace(/\/$/,'')==='/user/'+user)id=u.searchParams.get('modal_id')||'';
    }else id=a.getAttribute('data-aweme-id')||'';
-   if(!/^[0-9]{15,21}$/.test(id)||seen.has(id))continue;
+   if(!/^[0-9]{15,21}$/.test(id))continue;
    if(card.querySelector('[data-e2e=""private""],[data-e2e=""paid""]'))continue;
    if(advance==='status')return report('ready');
    const im=card.querySelector('img[alt]')||card.querySelector('img');
    const cover=im?.currentSrc||im?.src||im?.getAttribute('data-src')||'';
    const caption=im?.alt||card.querySelector('[data-e2e=""video-desc""]')?.innerText||a.title||card.title||a.innerText||'';
-   if(card.querySelector('[data-e2e=""images-icon""]')||a.getAttribute('data-aweme-type')==='68')gallery=true;
-   items.push({aweme_id:id,aweme_type:gallery?68:0,desc:caption.replace(/\s+/g,' ').trim().slice(0,512),
-     video:{cover:{url_list:[cover.startsWith('https:')&&cover.length<8192?cover:'']}}});
-   last=card;seen.add(id);
+   const type=a.getAttribute('data-aweme-type')||card.getAttribute('data-aweme-type')||'';
+   if(type==='101'||type==='live')continue;
+   gallery=gallery||!!card.querySelector('[data-e2e=""images-icon""]')||type==='68'||type==='150';
+   article=article||!!card.querySelector('[data-e2e=""article-icon""]')||type==='163';
+   let item=seen.get(id);
+   if(!item){
+     item={aweme_id:id,desc:caption.replace(/\s+/g,' ').trim().slice(0,512),
+       video:{cover:{url_list:[cover.startsWith('https:')&&cover.length<8192?cover:'']}}};
+     seen.set(id,item);items.push(item);
+   }
+   if(type)item.aweme_type=type;
+   if(video)item.is_video_hint=true;
+   if(gallery)item.is_gallery_hint=true;
+   if(article)item.is_long_article=true;
+   if(card.querySelector('[data-e2e=""live-photo-icon""]'))item.is_live_photo=true;
+   if(card.querySelector('[data-e2e=""text-post-icon""]'))item.is_text_post=true;
+   last=card;
  }
  if(advance==='status')return report('waiting');
  if(advance&&last&&state==='ready'){
@@ -506,7 +754,7 @@ namespace ClipSave
             }
         }
 
-        ProfilePage DesktopPage(CancellationToken token)
+        ProfilePage DesktopPage(CancellationToken token, bool previewOnly=false)
         {
             string state="";
             bool scroll=false;
@@ -532,16 +780,46 @@ namespace ClipSave
                 if(state=="away"&&i>4)break;
                 if(state=="waiting"||state=="away")continue;
                 SetName(meta);
+                ReadWorksTypes(token);
                 var page=ProfileData.Parse(data,user);
-                if(page.Posts.Any(post=>!listedIds.Contains(post.Id)))return Merge(page);
+                if(previewOnly && (page.Posts.Count>0 || state=="end"))return page;
+                if(page.Posts.Any(post=>!listed.ContainsKey(post.Id)))return Merge(page);
                 // A mid-list failure must not look like an end-of-list marker.
-                if(state=="end" && listedIds.Count>0)return Merge(page);
+                if(state=="end" && listed.Count>0)return Merge(page);
                 if(state=="error" && i>=4)break;
                 if(page.Posts.Count>0 && i-lastScroll>=5)scroll=true;
             }
             throw new UserError(state=="away"?"未能打开该博主的作品列表，请重新点击「加载更多」。":
                 state=="error"?"抖音暂时未返回作品，已保留勾选，请稍后重试。":
                 "暂未读取到更多作品，已保留勾选，可稍后重试。");
+        }
+
+        // Some share pages report a total but supply no mobile cards.
+        // Try the public desktop Works tab in a fresh, signed-out browser.
+        // Never acquire the saved profile just to display the preview.
+        ProfilePage PreviewFromWeb(string path, CancellationToken token)
+        {
+            using(var wait=CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                wait.CancelAfter(15500);
+                try
+                {
+                    desktop=true;
+                    Launch(path,wait.Token,guest:true);
+                    return DesktopPage(wait.Token,true);
+                }
+                catch(Exception ex)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if(ex is OutOfMemoryException || ex is AccessViolationException)throw;
+                    return null;
+                }
+                finally
+                {
+                    StopBrowser();
+                    desktop=false;
+                }
+            }
         }
 
         public ProfilePage Load(string cursor,CancellationToken token)
@@ -571,6 +849,8 @@ namespace ClipSave
                             catch(UserError){page=new ProfilePage();}
                         }
                         StopBrowser();
+                        if(page==null || page.Posts.Count==0)
+                            page=PreviewFromWeb(path,wait.Token)??page;
                         if((page==null||page.Posts.Count==0) && Total<=0)
                             throw new UserError("未读取到公开作品，请稍后重试。");
                         return Merge(Preview(page,Total));
@@ -591,6 +871,7 @@ namespace ClipSave
 
         void StopBrowser()
         {
+            worksResponses=null;
             try
             {
                 // Let the dedicated browser commit its own session before the

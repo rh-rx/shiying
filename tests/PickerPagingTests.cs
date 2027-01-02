@@ -23,7 +23,7 @@ internal static class PickerPagingTests
         return new ProfilePage {
             Cursor = next, HasMore = next != "0",
             Posts = Enumerable.Range(start, count).Select(n => new ProfilePost {
-                Id = Id(n), IsGallery = n % 2 == 0,
+                Id = Id(n), Kind = n % 2 == 0 ? PostKind.Gallery : PostKind.Video,
                 Title = (n % 5 == 0 ? "山林" : "海岸") + n
             }).ToList()
         };
@@ -81,6 +81,163 @@ internal static class PickerPagingTests
         var button = (Button)w.FindName(name);
         Check(button.IsEnabled, name + " should be enabled");
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    static void ArticleFilter()
+    {
+        var page = Page("0", 1, 3);
+        page.Posts[2].IsArticle = true;
+        var picker = new Picker(null, page, "");
+        var w = picker.Window;
+        var works = (ListBox)w.FindName("Works");
+        ((RadioButton)w.FindName("Articles")).IsChecked = true;
+        var selected = works.Items.Cast<PickRow>().Single();
+        Check(selected.Post.Id == Id(3) && selected.TypeLabel == "文章" && selected.IsArticle, "article badge and filter");
+        Click(w, "PickAll");
+        ((RadioButton)w.FindName("Videos")).IsChecked = true;
+        Check(works.Items.Cast<PickRow>().Single().Post.Id == Id(1), "articles excluded from videos");
+        ((RadioButton)w.FindName("Galleries")).IsChecked = true;
+        Check(works.Items.Cast<PickRow>().Single().Post.Id == Id(2), "articles excluded from galleries");
+        ((RadioButton)w.FindName("AllTypes")).IsChecked = true;
+        Check(works.Items.Count == 3 && selected.Chosen, "article check retained");
+        Click(w, "StartBatch");
+        Check(picker.Selection.Single().Link == "https://www.douyin.com/article/" + Id(3), "article reaches batch");
+    }
+
+    static int KindCount(Window w,string key)
+    {
+        return Int32.Parse((string)((RadioButton)w.FindName(key)).Tag);
+    }
+
+    // A visible match can change type while a hidden row remains selected.
+    // Verification operates on local fixtures and never opens a site.
+    sealed class TypeFeed : IProfile, IPostVerifier
+    {
+        public string Name { get { return "分类示例"; } }
+        public int Total { get { return 8; } }
+        public bool Halt, Fail;
+        public readonly ManualResetEventSlim Started=new ManualResetEventSlim(false);
+        public string[] Requested;
+        public void Dispose() { Started.Dispose(); }
+        public ProfilePage Load(string cursor, CancellationToken token)
+        {
+            var page=Page("0",6,1);
+            page.Posts[0].ApplyKind(PostKind.Article,true);
+            return page;
+        }
+        public void Verify(IList<ProfilePost> posts,Action<int,int> progress,CancellationToken token)
+        {
+            Requested=posts.Select(p=>p.Id).ToArray();
+            if(Fail)throw new UserError("核验模拟失败。");
+            posts[0].ApplyKind(PostKind.LivePhoto,true);
+            progress(1,posts.Count);
+            Started.Set();
+            if(Halt)
+            {
+                if(!token.WaitHandle.WaitOne(5000))throw new Exception("verification was not stopped");
+                token.ThrowIfCancellationRequested();
+            }
+            if(posts.Count>1)posts[1].ApplyKind(PostKind.Text,true);
+            progress(posts.Count,posts.Count);
+        }
+    }
+
+    static ProfilePage Mix()
+    {
+        var page=Page("0",1,6);
+        var kinds=new[]{PostKind.Video,PostKind.Gallery,PostKind.LivePhoto,PostKind.Article,PostKind.Text,PostKind.Other};
+        for(int i=0;i<kinds.Length;i++)page.Posts[i].ApplyKind(kinds[i],i!=1);
+        return page;
+    }
+
+    static void KindsAndCounts()
+    {
+        using(var feed=new TypeFeed())
+        {
+            var picker=new Picker(feed,Mix(),"");
+            var w=picker.Window;
+            var works=(ListBox)w.FindName("Works");
+            Check(((TextBlock)w.FindName("Counts")).Text.Contains("已加载 6 条") &&
+                ((TextBlock)w.FindName("Counts")).Text.Contains("主页 8 条"),"deduplicated and total counts");
+            Check(((Border)w.FindName("Missing")).Visibility==Visibility.Visible &&
+                ((TextBlock)w.FindName("MissingCount")).Text=="少 2 条","shortfall at last page");
+            Check(((TextBlock)w.FindName("PendingCount")).Text.Contains("2 条待核验"),"unconfirmed count");
+            var keys=new[]{"Videos","Galleries","LivePhotos","Articles","Texts","Others"};
+            var names=new[]{"视频","图文","实况","文章","文字","其他"};
+            for(int n=0;n<keys.Length;n++)
+            {
+                ((RadioButton)w.FindName(keys[n])).IsChecked=true;
+                Check(KindCount(w,keys[n])==1 && KindCount(w,"AllTypes")==6,"category count "+keys[n]);
+                var row=works.Items.Cast<PickRow>().Single();
+                Check(row.Post.Id==Id(n+1) && row.TypeLabel==names[n],"exclusive category "+keys[n]);
+            }
+            Click(w,"PickAll");
+            ((RadioButton)w.FindName("Galleries")).IsChecked=true;
+            var query=(TextBox)w.FindName("Search");
+            query.Text="海岸";
+            Check(KindCount(w,"AllTypes")==5 && KindCount(w,"Texts")==0 && KindCount(w,"Videos")==1,"search counts");
+            Wait(picker.LoadRange(2,4));
+            Check(KindCount(w,"AllTypes")==3 && KindCount(w,"Videos")==0,"range counts");
+            Click(w,"PickAll");
+            Wait(picker.VerifyTypes());
+            Check(feed.Requested.SequenceEqual(new[]{Id(2),Id(6)}),"all and only pending rows, including hidden choices");
+            Check(works.Items.Count==0 && KindCount(w,"Galleries")==0 && KindCount(w,"LivePhotos")==2,"refilter on update");
+            Check(query.Text=="海岸" && picker.Rows.Count(r=>r.Chosen)==2,"preserve search and selection");
+            Check(((Border)w.FindName("Missing")).Visibility==Visibility.Visible,"persistent missing count");
+            Check(!((Button)w.FindName("VerifyTypes")).IsEnabled && picker.Rows.All(r=>r.Confirmed),"completed verification");
+            Click(w,"ClearRange");
+            query.Clear();
+            Check(KindCount(w,"AllTypes")==6 && KindCount(w,"Texts")==2 && KindCount(w,"Others")==0,"refresh counts");
+            Click(w,"StartBatch");
+            Check(picker.Selection.Select(p=>p.Kind).SequenceEqual(new[]{PostKind.LivePhoto,PostKind.Text}),"updated batch types");
+        }
+        using(var feed=new TypeFeed())
+        {
+            var page=Mix();
+            page.Cursor="1";page.HasMore=true;
+            var picker=new Picker(feed,page,"");
+            var w=picker.Window;
+            Check(((Border)w.FindName("Missing")).Visibility==Visibility.Collapsed,"no premature missing claim");
+            picker.Rows[5].Chosen=true;
+            ((RadioButton)w.FindName("Others")).IsChecked=true;
+            Wait(picker.LoadAll());
+            Check(picker.Rows.Count==6 && picker.Rows[5].Chosen && picker.Rows[5].IsArticle &&
+                KindCount(w,"Articles")==2 && !((ListBox)w.FindName("Works")).HasItems,"stronger duplicate on last page");
+            Click(w,"CancelPicker");
+        }
+    }
+
+    static void StopVerification(bool close)
+    {
+        using(var feed=new TypeFeed{Halt=true})
+        {
+            var picker=new Picker(feed,Mix(),"");
+            var w=picker.Window;
+            picker.Rows[1].Chosen=true;
+            var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(25)};
+            timer.Tick+=delegate
+            {
+                if(!feed.Started.IsSet)return;
+                timer.Stop();
+                Check(!((Button)w.FindName("StartBatch")).IsEnabled && picker.Rows[1].Post.Kind==PostKind.Gallery,
+                    "no partial edits or submissions while checking");
+                picker.Rows[3].Chosen=true;
+                Click(w,close?"CancelPicker":"LoadAll");
+            };
+            timer.Start();
+            try { Wait(picker.VerifyTypes()); }
+            finally { timer.Stop(); }
+            Check(feed.Started.IsSet && picker.Selection==null && picker.Rows.Count(r=>r.Chosen)==2,"stop safely");
+            Check(picker.Rows[1].Kind==PostKind.LivePhoto && !picker.Rows[5].Confirmed,"preserve partial verification");
+            if(close)return;
+            Check(((Button)w.FindName("StartBatch")).IsEnabled && ((Button)w.FindName("VerifyTypes")).IsEnabled,
+                "resume after stopping verification");
+            feed.Fail=true;
+            Wait(picker.VerifyTypes());
+            Check(feed.Requested.SequenceEqual(new[]{Id(6)}) && ((TextBlock)w.FindName("Hint")).Text.Contains("模拟失败") &&
+                picker.Rows.Count(r=>r.Chosen)==2,"retry targets remaining posts and keeps choices on error");
+            Click(w,"CancelPicker");
+        }
     }
 
     static void AcrossPages()
@@ -341,6 +498,10 @@ internal static class PickerPagingTests
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            ArticleFilter();
+            KindsAndCounts();
+            StopVerification(false);
+            StopVerification(true);
             AcrossPages();
             Recovery(false);
             Recovery(true);
@@ -353,7 +514,7 @@ internal static class PickerPagingTests
             BrowserFailure(false);
             BrowserFailure(true);
             app.Shutdown();
-            Console.WriteLine("Passed: offline picker, 149 unique posts, filters, selections, duplicate pages, background reads, login recovery and retries");
+            Console.WriteLine("Passed: offline picker, 149 unique posts, seven filters, counts, type verification, cancellation, selections, duplicate pages, background reads, login recovery and retries");
             return 0;
         }
         catch (Exception e) { Console.WriteLine(e); return 1; }

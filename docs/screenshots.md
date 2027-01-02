@@ -1,10 +1,30 @@
 [← 项目首页](../README.md)　·　[使用教程](guide.md)　·　[常见问题](guide.md#troubleshooting)
 
-# 拾映 1.9.6 界面图册
+# 拾映 1.9.8 界面图册
 
-以下 16 张截图和操作动图来自 Windows 版拾映 1.9.6。演示使用虚构的博主、作品和路径，链接只用于展示。点击任意截图可以查看大图。
+第 21 和 22 张截图来自拾映 1.9.8。第 17 至 20 张展示 1.9.7 的主窗口和文章功能。第 1 至 16 张及操作动图来自 1.9.6。演示使用虚构的博主、作品和路径，链接只用于展示。点击任意截图可以查看大图。
 
-[下载完整截图包](https://github.com/rh-rx/shiying/releases/download/v1.9.6/Shiying-1.9.6-Screenshots.zip)　·　[主窗口与保存格式](#main)　·　[主页批量选择](#walkthrough)　·　[进度与结果](#results)
+[下载完整截图包](https://github.com/rh-rx/shiying/releases/download/v1.9.8/Shiying-1.9.8-Screenshots.zip)　·　[作品分类](#types)　·　[长文章](#articles)　·　[主窗口与保存格式](#main)　·　[主页批量选择](#walkthrough)　·　[进度与结果](#results)
+
+<a id="types"></a>
+## 1.9.8　从主页按类型挑选作品
+
+| 21　主窗口 | 22　作品分类与核验 |
+| :---: | :---: |
+| [![拾映 1.9.8 主窗口](images/21-home.png)](images/21-home.png) | [![切换作品类型、查看数量与核验状态](images/22-types.png)](images/22-types.png) |
+
+在「全部」下查找作品，或按类型查看。含实况照片的整组图文归入「实况」。点 **核验类型** 可检查待核验的作品。[了解计数与缺失提示](guide.md#types)
+
+<a id="articles"></a>
+## 保存和筛选长文章
+
+| 17　主窗口 | 18　粘贴文章分享文案 |
+| :---: | :---: |
+| [![1.9.7 主窗口](images/17-home.png)](images/17-home.png) | [![文章分享文案](images/18-article-paste.png)](images/18-article-paste.png) |
+| 19　查看段落数和字符数 | 20　筛选文章 |
+| [![TXT 保存结果](images/19-article-result.png)](images/19-article-result.png) | [![文章筛选](images/20-articles.png)](images/20-articles.png) |
+
+[文章保存步骤与插图说明](guide.md#article)
 
 ## 查看画质详情
 
@@ -28,7 +48,7 @@
 静态图片默认保存为 JPEG 或 PNG。若想指定格式，请切换到 **兼容格式**。主页批量下载沿用主窗口的保存选项。[查看格式对照表](guide.md#modes)
 
 <a id="walkthrough"></a>
-## 实例　下载第 16 至 20 条中的图文
+## 1.9.6 操作示例　下载第 16 至 20 条中的图文
 
 演示主页有 24 条作品，目标范围内的两条图文位于第 17 和第 20 条。[播放六步演示](images/walkthrough.gif)
 

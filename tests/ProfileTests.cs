@@ -74,6 +74,136 @@ internal static class ProfileTests
         Check(page.Posts[4].Duration == "1 张" && page.Posts[4].Cover == Jpeg, "live photo is a note");
     }
 
+    static void Expect(ProfilePost post, PostKind kind, bool confirmed)
+    {
+        Check(post.Kind == kind && post.Confirmed == confirmed, "kind and certainty " + post.Id);
+    }
+
+    static void Kinds()
+    {
+        var still = new { url_list = new[] { Jpeg }, is_live_photo = false };
+        var clip = new { play_addr = new { url_list = new[] { "https://test.douyinvod.com/clip.mp4" } } };
+        var posts = Read(
+            new { aweme_id = Id(1), aweme_type = 0 },
+            new { aweme_id = Id(2), is_video_hint = true },
+            new { aweme_id = Id(3), aweme_type = 999, text = "文章", desc = "#视频 #图文 #实况", video = new { cover = Jpeg } },
+            new { aweme_id = Id(4), is_gallery_hint = true, is_video_hint = true },
+            new { aweme_id = Id(5), aweme_type = 68, video = clip, images = new[] { still, still } },
+            new { aweme_id = Id(6), images = new object[] { still, new { url_list = new[] { Jpeg } } } },
+            new { aweme_id = Id(7), aweme_type = 0, images = new object[] { still, new { video = clip } } },
+            new { awemeId = Id(8), imageData = new { imageList = new[] { new { livePhotoType = 1 } } } },
+            new { awemeId = Id(9), imagePostInfo = new { images = new[] { new { isLive = true } } } },
+            new { aweme_id = Id(10), images = new[] { still }, image_infos = new[] {
+                new { resolution_log_param = new { video_source_width = 1280, video_source_height = 720 } } } },
+            new { aweme_id = Id(11), images = new object[] { new { livePhotoType = "$undefined", video = "$undefined" },
+                new { live_photo_info = new { } }, new { video = new { is_audio = true, play_addr = clip.play_addr } } } },
+            new { awemeId = Id(12), textPostInfo = new { content = "独立文字" } },
+            new { aweme_id = Id(13), is_text_post = 1 },
+            new { aweme_id = Id(14), text_post_info = new { }, text = "普通字段", desc = "文字" },
+            new { aweme_id = Id(15), filter_reason = "long_article_low_version", is_video_hint = true },
+            new { awemeId = Id(16), awemeType = 163, images = new[] { new { livePhotoType = 1 } } },
+            new { aweme_id = Id(17), video = clip },
+            new { aweme_id = Id(18), video = new { play_addr = new { } } },
+            new { aweme_id = Id(19), aweme_type = 150, has_live_photo = false },
+            new { aweme_id = Id(20), is_text_post = true, text_post_info = new { status = new { is_private = true } } },
+            new { aweme_id = Id(21), image_data = new { is_pay = true, images = new[] { still } } }).Posts;
+        Check(posts.Count == 19, "retain unknowns, exclude restricted text and photos");
+        Expect(posts[0], PostKind.Video, true);
+        Expect(posts[1], PostKind.Video, false);
+        Expect(posts[2], PostKind.Other, false);
+        Expect(posts[3], PostKind.Gallery, false);
+        Expect(posts[4], PostKind.Gallery, true);
+        Expect(posts[5], PostKind.Gallery, false);
+        for (int i = 6; i < 10; ++i)
+        {
+            Expect(posts[i], PostKind.LivePhoto, true);
+            Check(posts[i].IsGallery && posts[i].Link.Contains("/note/"), "live photo routes to note");
+        }
+        Expect(posts[10], PostKind.Gallery, false);
+        Expect(posts[11], PostKind.Text, true);
+        Expect(posts[12], PostKind.Text, true);
+        Expect(posts[13], PostKind.Other, false);
+        Expect(posts[14], PostKind.Article, true);
+        Expect(posts[15], PostKind.Article, true);
+        Expect(posts[16], PostKind.Video, true);
+        Expect(posts[17], PostKind.Other, false);
+        Expect(posts[18], PostKind.Gallery, true);
+        Check(posts[2].Link.Contains("/video/") && posts[11].Link.Contains("/video/"), "generic share fallback");
+    }
+
+    static void Overlap()
+    {
+        var posts = Read(
+            new { aweme_id = Id(1), desc = "第一条", is_video_hint = true },
+            new { aweme_id = Id(2) },
+            new { aweme_id = Id(1), aweme_type = 68, images = new[] { new { live_photo_type = 1 } } },
+            new { aweme_id = Id(2), aweme_type = 163, author = new { sec_uid = "other" } },
+            new { aweme_id = Id(1), aweme_type = 0 }).Posts;
+        Check(posts.Count == 2 && posts[0].Title == "第一条", "deduplication keeps original order");
+        Expect(posts[0], PostKind.LivePhoto, true);
+        Expect(posts[1], PostKind.Other, false);
+        Check(!posts[1].MergeKind(posts[0]), "do not reclassify another post");
+        Check(posts[1].ApplyKind(PostKind.Video, false), "tentative video");
+        var article = new ProfilePost { Id = Id(2), IsArticle = true };
+        Check(posts[1].MergeKind(article) && !posts[1].MergeKind(article), "update once");
+        Check(!posts[1].MergeKind(new ProfilePost { Id = Id(2), Kind = PostKind.Video }), "no downgrade");
+        Expect(posts[1], PostKind.Article, true);
+    }
+
+    static void Metadata()
+    {
+        string id = Id(1);
+        var body = Json.Serialize(new { awemeList = new object[] {
+            new { awemeId = id, isTextOnly = true, author = new { secUid = Expected } },
+            new { awemeId = Id(2), awemeType = 163, author = new { secUid = "other" } }
+        } });
+        var page = ProfileData.ParseMetadata(body + new string(' ', 4 * 1024 * 1024), Expected);
+        Check(page.Posts.Count == 1, "large desktop metadata still checks author");
+        Expect(page.Posts[0], PostKind.Text, true);
+        bool confirmed;
+        var detail = PageParser.Parse(body, id);
+        Check(ProfileData.Classify(detail.MatchedPost, out confirmed) == PostKind.Text && confirmed,
+            "explicit text from matching detail");
+        var filter = PageParser.Parse(Json.Serialize(new { aweme_id = id, filter_reason = "long_article_low_version" }), id);
+        Check(ProfileData.Classify(filter.MatchedPost, out confirmed) == PostKind.Article && confirmed,
+            "mobile article hint");
+        Check(PageParser.Parse(body, Id(3)).MatchedPost == null, "another post cannot supply metadata");
+        Check(PageParser.Parse(Json.Serialize(new { id = id, video = new { duration = 2 } }), id).MatchedPost == null,
+            "generic ID cannot supply metadata");
+        var blocked = PageParser.Parse(Json.Serialize(new object[] {
+            new { aweme_id = id, aweme_type = 0 }, new { aweme_id = id, status = new { is_private = true } }
+        }), id);
+        Check(blocked.Unavailable && blocked.MatchedPost == null, "discard previously matched restricted record");
+        Check(ProfileData.Classify(null, out confirmed) == PostKind.Other && !confirmed, "no metadata stays unknown");
+    }
+
+    static void Articles()
+    {
+        var page = Read(
+            new { aweme_id = Id(1), aweme_type = 163, desc = "长文", video = new { duration = 8 } },
+            new { aweme_id = Id(2), desc = "简介", article_info = new { article_id = Id(2), article_title = "  文章标题  " },
+                images = new[] { Png } },
+            new { awemeId = Id(3), articleInfo = new { articleId = Id(3) } },
+            new { awemeId = Id(4), articleInfo = new { articleTitle = "只有标题" } },
+            new { aweme_id = Id(5), is_long_article = true, aweme_type = 68 },
+            new { aweme_id = Id(6), article_info = new { }, desc = "文章", text = "文字标题" },
+            new { aweme_id = Id(7), article_info = new { article_id = Id(8), article_title = "别的作品" }, desc = "原视频" },
+            new { aweme_id = Id(8), aweme_type = 163, article_info = new { status = new { is_private = true } } },
+            new { aweme_id = Id(9), article_info = new { article_id = Id(9), is_paid_content = true } });
+        Check(page.Posts.Count == 7, "article access filters");
+        for (int i = 0; i < 5; ++i)
+        {
+            var post = page.Posts[i];
+            Check(post.IsArticle && !post.IsGallery && post.Link == "https://www.douyin.com/article/" + post.Id,
+                "canonical article, including articles with images");
+            Check(post.Duration == "", "no misleading video duration for articles");
+        }
+        Check(page.Posts[0].Title == "长文" && page.Posts[1].Title == "文章标题" && page.Posts[1].Cover == Png,
+            "prefer article title, fall back to caption");
+        Check(!page.Posts[5].IsArticle && !page.Posts[6].IsArticle && page.Posts[6].Title == "原视频",
+            "ignore unrelated metadata and ordinary text fields");
+    }
+
     static void Filter()
     {
         var page = Read(null, 0, new { }, new { aweme_id = new string('1', 14) },
@@ -141,6 +271,10 @@ internal static class ProfileTests
     {
         Posts();
         Galleries();
+        Articles();
+        Kinds();
+        Overlap();
+        Metadata();
         Filter();
         Covers();
         Errors();

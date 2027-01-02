@@ -99,12 +99,14 @@ namespace ClipSave
             throw new UserError("短链接无法打开，请重新复制链接，或粘贴作品或主页的完整网址。");
         }
 
-        string GetDocument(Uri page, string id)
+        string GetDocument(Uri page, string id, bool checkingType = false)
         {
             for (int i = 0; i < 5; ++i)
             {
                 using (var reply = network.Send(page, false, token))
                 {
+                    if (checkingType && (reply.Status == 401 || reply.Status == 403 || reply.Status == 429))
+                        throw new VerificationPaused();
                     if (!reply.Redirect) return ReadPage(reply);
                     page = Next(page, reply, false);
                     if (Links.Id(page) != id) throw new UserError("分享页已失效或需要登录，请检查作品的公开状态。");
@@ -123,10 +125,13 @@ namespace ClipSave
             bool gallery = Links.LooksLikeGallery(target);
             Update("正在识别作品类型…");
             var page = new Uri("https://www.iesdouyin.com/share/video/" + id + "/");
-            var info = PageParser.Parse(GetDocument(page, id), id);
-            if (!info.Unavailable && (gallery || info.IsGallery))
+            // Explicit article URLs, including selections from a profile, need
+            // no mobile video page to tell us which public reader to use.
+            var info = Links.LooksLikeArticle(target) ? new VideoInfo { IsArticle = true } :
+                PageParser.Parse(GetDocument(page, id), id);
+            if (!info.Unavailable && !info.IsArticle && (gallery || info.IsGallery))
                 info = GalleryDetail(info, id);
-            else if (!info.Unavailable && info.Urls.Count == 0)
+            else if (!info.Unavailable && !info.IsArticle && info.Urls.Count == 0)
             {
                 page = new Uri("https://www.douyin.com/video/" + id);
                 var other = PageParser.Parse(GetDocument(page, id), id);
@@ -137,7 +142,20 @@ namespace ClipSave
                 if (info.IsGallery && !info.Unavailable) info = GalleryDetail(info, id);
             }
             if (info.Unavailable) throw new UserError("作品未公开提供完整内容，请更换作品。");
-            if (info.IsGallery || gallery)
+            if (info.IsArticle)
+            {
+                Update("正在读取公开文章正文…");
+                if (info.ArticleBody.Length == 0)
+                {
+                    var reader = network as IPublicArticle;
+                    info = reader != null ? reader.ReadArticle(id, token) :
+                        PageParser.Parse(GetDocument(new Uri("https://www.douyin.com/article/" + id), id), id);
+                    token.ThrowIfCancellationRequested();
+                }
+                if (info == null || info.Unavailable || !info.IsArticle || info.ArticleBody.Length == 0)
+                    throw new UserError("已识别为文章，暂未取得完整的公开正文。请确认文章可以公开阅读后重试。");
+            }
+            else if (info.IsGallery || gallery)
             {
                 if (info.Photos.Count == 0) throw new UserError("未找到可保存的图文内容，请检查作品是否公开。");
             }
@@ -155,6 +173,7 @@ namespace ClipSave
             ResetQuality();
             SavedSize = ""; Remuxed = false; UsedAlternate = false;
             ImageCount = MotionCount = EmbeddedCount = MissingCount = 0;
+            ArticleCharacters = ArticleParagraphs = ArticleImages = 0;
             MotionUnverified = false;
             LiveNumbers = "";
             try
@@ -163,6 +182,7 @@ namespace ClipSave
                 var info = Lookup(input, out id);
                 token.ThrowIfCancellationRequested();
                 Directory.CreateDirectory(folder);
+                if (info.IsArticle) return SaveArticle(info, folder, id);
                 if (info.IsGallery) return SaveGallery(info, folder, id);
                 var visited = new HashSet<string>(StringComparer.Ordinal);
                 Exception last = null;

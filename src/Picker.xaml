@@ -11,7 +11,6 @@
     <Window.Resources>
         <SolidColorBrush x:Key="Ink" Color="#5651DD"/>
         <Style x:Key="GalleryChoice" TargetType="RadioButton">
-            <Setter Property="Width" Value="82"/>
             <Setter Property="Height" Value="32"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -20,7 +19,10 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Border Name="tab" CornerRadius="8" Background="Transparent">
-                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <ContentPresenter VerticalAlignment="Center"/>
+                                <TextBlock Text="{TemplateBinding Tag}" FontSize="12" Opacity="0.86" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                            </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -85,8 +87,8 @@
 
     <Viewbox Stretch="Uniform">
     <Grid x:Name="PickerRoot" Width="720" Height="720" ClipToBounds="True" Background="#F6F7FC">
-        <Border Height="143" Background="White" VerticalAlignment="Top" BorderBrush="#E6E8F3" BorderThickness="0,0,0,1"/>
-        <StackPanel Orientation="Horizontal" Margin="27,20,72,0" Height="36" VerticalAlignment="Top">
+        <Border Height="166" Background="White" VerticalAlignment="Top" BorderBrush="#E6E8F3" BorderThickness="0,0,0,1"/>
+        <StackPanel Orientation="Horizontal" Margin="27,15,72,0" Height="36" VerticalAlignment="Top">
             <Border Width="32" Height="32" CornerRadius="10" Background="{StaticResource Logo}">
                 <Path Stroke="White" StrokeThickness="1.9" HorizontalAlignment="Center" VerticalAlignment="Center" StrokeLineJoin="Round"
                     StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M0,3 H8 M0,9 H6 M0,15 H8 M11,11 L14,14 L20,6"/>
@@ -94,14 +96,14 @@
             <TextBlock Text="选择作品" VerticalAlignment="Center" Margin="12,0,15,0" FontWeight="Bold" FontSize="21"/>
             <TextBlock x:Name="Creator" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="258" FontWeight="SemiBold" Foreground="#5851D4"/>
         </StackPanel>
-        <Button x:Name="ClearRange" Margin="0,20,68,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+        <Button x:Name="ClearRange" Margin="0,18,68,0" HorizontalAlignment="Right" VerticalAlignment="Top"
                 ToolTip="取消序号范围，显示全部已读取的作品" Visibility="Collapsed" FontSize="12" Padding="10,6"
                 Foreground="#514BD9" Background="#EAE9FE" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
         <Button x:Name="Back" Style="{StaticResource chrome}" Margin="0,15,17,0" HorizontalAlignment="Right" VerticalAlignment="Top"
                 shell:WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="关闭选择窗口  Esc">
             <Path Stroke="#454D66" StrokeThickness="1.5" Data="M0,0 L11,11 M11,0 L0,11"/>
         </Button>
-        <Border Margin="28,77,0,0" Height="42" Width="354" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="11" Background="#F5F6FC" BorderThickness="1" BorderBrush="#E1E4F2">
+        <Border Margin="28,61,0,0" Height="38" Width="298" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="10" Background="#F5F6FC" BorderThickness="1" BorderBrush="#E1E4F2">
             <Grid>
                 <Path HorizontalAlignment="Left" VerticalAlignment="Center" Margin="13,0" Stroke="#7E82A0" StrokeThickness="1.6"
                     Data="M13,7 A6,6 0 1 1 1,7 A6,6 0 1 1 13,7 M11.6,11.6 L16.6,16.6" StrokeEndLineCap="Round"/>
@@ -111,22 +113,40 @@
                 <Button x:Name="ClearSearch" Visibility="Collapsed" Content="×" ToolTip="清空搜索" FontSize="16" HorizontalAlignment="Right" Width="32" Padding="0"/>
             </Grid>
         </Border>
-        <Border Margin="0,77,28,0" Height="42" HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="11" Background="#EDEEF8" Padding="5">
-            <StackPanel Orientation="Horizontal">
-                <RadioButton x:Name="AllTypes" Width="84" Style="{StaticResource GalleryChoice}" Content="全部" IsChecked="True" GroupName="Kind"/>
-                <RadioButton x:Name="Videos" Width="84" Style="{StaticResource GalleryChoice}" Content="视频" GroupName="Kind"/>
-                <RadioButton x:Name="Galleries" Width="84" Style="{StaticResource GalleryChoice}" Content="图文" GroupName="Kind"/>
-            </StackPanel>
+        <StackPanel Margin="335,61,28,0" Height="38" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+            <TextBlock x:Name="Counts" VerticalAlignment="Center" Foreground="#555A76" FontSize="13"
+                       ToolTip="按作品号去重。已加载数量包含当前筛选范围之外的作品。"/>
+            <Border x:Name="Missing" Background="#FFF1D9" CornerRadius="7" Padding="9,4" Margin="10,0,0,0"
+                    VerticalAlignment="Center" Visibility="Collapsed" ToolTip="公开列表已到末页，去重后的数量低于主页标注的作品数。">
+                <TextBlock x:Name="MissingCount" FontSize="12" Foreground="#8F5819"/>
+            </Border>
+        </StackPanel>
+        <Border Margin="28,110,28,0" Height="42" VerticalAlignment="Top" CornerRadius="11" Background="#EDEEF8" Padding="5"
+                ToolTip="数字按当前序号范围和搜索条件统计。含实况的图文单独计入「实况」。">
+            <UniformGrid Rows="1" Columns="7">
+                <RadioButton x:Name="AllTypes" Style="{StaticResource GalleryChoice}" Content="全部" IsChecked="True" GroupName="Kind"/>
+                <RadioButton x:Name="Videos" Style="{StaticResource GalleryChoice}" Content="视频" GroupName="Kind"/>
+                <RadioButton x:Name="Galleries" Style="{StaticResource GalleryChoice}" Content="图文" GroupName="Kind"/>
+                <RadioButton x:Name="LivePhotos" Style="{StaticResource GalleryChoice}" Content="实况" GroupName="Kind"/>
+                <RadioButton x:Name="Articles" Style="{StaticResource GalleryChoice}" Content="文章" GroupName="Kind"/>
+                <RadioButton x:Name="Texts" Style="{StaticResource GalleryChoice}" Content="文字" GroupName="Kind"/>
+                <RadioButton x:Name="Others" Style="{StaticResource GalleryChoice}" Content="其他" GroupName="Kind"/>
+            </UniformGrid>
         </Border>
-        <Grid Margin="28,143,28,0" Height="52" VerticalAlignment="Top">
-            <TextBlock x:Name="Counts" VerticalAlignment="Center" Foreground="#59607C" FontSize="13" MaxWidth="408" HorizontalAlignment="Left"/>
+        <Grid Margin="28,166,28,0" Height="44" VerticalAlignment="Top">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="VisibleCount" Foreground="#555A76" FontSize="13" VerticalAlignment="Center"/>
+                <Border Background="#CCD0E4" Width="1" Height="13" Margin="12,0"/>
+                <TextBlock x:Name="PendingCount" Foreground="#636A86" FontSize="13" VerticalAlignment="Center"
+                           ToolTip="统计全部已加载作品中仍缺少类型依据的条目。可点击「核验类型」读取作品详情。"/>
+            </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Button x:Name="PickAll" Content="全选当前列表" Foreground="#514BD9" FontSize="13" ToolTip="勾选已加载且符合筛选条件的作品"/>
                 <Border Background="#D8DBEC" Width="1" Height="14"/>
                 <Button x:Name="ClearPicks" Content="清空选择" FontSize="13" ToolTip="取消所有勾选，包括被筛选隐藏的作品"/>
             </StackPanel>
         </Grid>
-        <Border Margin="26,195,26,142" Background="White" BorderBrush="#E2E4F0" CornerRadius="14" BorderThickness="1" Padding="5,6,3,6">
+        <Border Margin="26,210,26,142" Background="White" BorderBrush="#E2E4F0" CornerRadius="14" BorderThickness="1" Padding="5,6,3,6">
             <Grid>
                 <ListBox x:Name="Works" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                     ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Pixel"
@@ -145,7 +165,7 @@
                                 ToolTip="{Binding Hint}" Margin="2,1,4,1" AutomationProperties.Name="{Binding Title}">
                                 <CheckBox.Template>
                                   <ControlTemplate TargetType="CheckBox">
-                                    <Border x:Name="Row" Height="70" BorderBrush="Transparent" Background="White" BorderThickness="1" CornerRadius="9">
+                                    <Border x:Name="Row" Height="68" BorderBrush="Transparent" Background="White" BorderThickness="1" CornerRadius="9">
                                         <Grid Margin="13,0,14,0">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="64"/><ColumnDefinition/><ColumnDefinition Width="60"/></Grid.ColumnDefinitions>
                                             <Border x:Name="Square" HorizontalAlignment="Left" Width="19" Height="19" CornerRadius="5" BorderThickness="1.4" BorderBrush="#B9C0D6" Background="White">
@@ -162,7 +182,10 @@
                                             </Border>
                                             <StackPanel Grid.Column="2" Margin="0,0,14,0" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontSize="14" Foreground="#252943" FontWeight="SemiBold"/>
-                                                <TextBlock Text="{Binding Detail}" Margin="0,5,0,0" Foreground="#757C97" FontSize="12"/>
+                                                <StackPanel Margin="0,5,0,0" Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding Detail}" Foreground="#757C97" FontSize="12"/>
+                                                    <TextBlock x:Name="Pending" Text="待核验" Margin="12,0,0,0" Foreground="#996013" FontSize="12" Visibility="Collapsed"/>
+                                                </StackPanel>
                                             </StackPanel>
                                             <Border x:Name="Badge" Grid.Column="3" CornerRadius="7" Background="#EDEBFF" HorizontalAlignment="Right" Padding="11,4" VerticalAlignment="Center">
                                                 <TextBlock x:Name="Kind" Text="{Binding TypeLabel}" Foreground="#5A51CD" FontSize="12"/>
@@ -170,9 +193,28 @@
                                         </Grid>
                                     </Border>
                                     <ControlTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding IsGallery}" Value="True">
+                                        <DataTrigger Binding="{Binding Confirmed}" Value="False">
+                                            <Setter TargetName="Pending" Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding TypeLabel}" Value="图文">
                                             <Setter TargetName="Badge" Property="Background" Value="#DDF6F1"/>
                                             <Setter TargetName="Kind" Property="Foreground" Value="#167568"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding TypeLabel}" Value="实况">
+                                            <Setter TargetName="Badge" Property="Background" Value="#E3F1FF"/>
+                                            <Setter TargetName="Kind" Property="Foreground" Value="#23659E"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding TypeLabel}" Value="文章">
+                                            <Setter TargetName="Badge" Property="Background" Value="#FFF1D9"/>
+                                            <Setter TargetName="Kind" Property="Foreground" Value="#8F5819"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding TypeLabel}" Value="文字">
+                                            <Setter TargetName="Badge" Property="Background" Value="#F9E8F4"/>
+                                            <Setter TargetName="Kind" Property="Foreground" Value="#913478"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding TypeLabel}" Value="其他">
+                                            <Setter TargetName="Badge" Property="Background" Value="#EDF0F6"/>
+                                            <Setter TargetName="Kind" Property="Foreground" Value="#535C77"/>
                                         </DataTrigger>
                                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#F7F7FE"/></Trigger>
                                         <Trigger Property="IsChecked" Value="True">
@@ -198,12 +240,15 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="Hint" Foreground="#6B708D" VerticalAlignment="Center" FontSize="12" Margin="0,0,12,0"
                        TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="38" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-            <Button x:Name="More" Grid.Column="1" Content="加载更多" FontSize="13" Padding="13,7" Foreground="#554CD2"
+            <Button x:Name="VerifyTypes" Grid.Column="1" Content="核验类型" FontSize="13" Padding="13,7" Foreground="#554CD2"
+                    Background="#EAE9FE" VerticalAlignment="Center" ToolTip="读取全部已加载的待核验作品详情，保留勾选，不下载作品"/>
+            <Button x:Name="More" Grid.Column="2" Content="加载更多" FontSize="13" Padding="13,7" Margin="8,0,0,0" Foreground="#554CD2"
                     Background="#EAE9FE" VerticalAlignment="Center" ToolTip="选择读取范围，确认后在后台加载"/>
-            <Button x:Name="LoadAll" Grid.Column="2" Content="停止加载" FontSize="13" Padding="13,7" Margin="8,0,0,0"
+            <Button x:Name="LoadAll" Grid.Column="3" Content="停止加载" FontSize="13" Padding="13,7" Margin="8,0,0,0"
                     Foreground="#5049CD" Background="#E1E0FC" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </Grid>
         <Border VerticalAlignment="Bottom" Height="90" BorderBrush="#E2E5F1" Background="White" BorderThickness="0,1,0,0">

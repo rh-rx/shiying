@@ -24,7 +24,7 @@ internal static class OfflineUI
     sealed class Fixture : ITransport, IPublicGallery, ISessionGallery
     {
         internal readonly string Id, ShortUrl, Direct;
-        internal readonly bool Album;
+        internal readonly bool Album, Article;
         internal int Redirects, Pages, Reviews;
         string post;
 
@@ -32,8 +32,9 @@ internal static class OfflineUI
         {
             Id = number.ToString("D19");
             Album = number == 3 || number == 4 || number == 6 || number == 8;
+            Article = number == 9;
             ShortUrl = "https://v.douyin.com/OfflineClip_" + number + "/";
-            Direct = "https://www.douyin.com/" + (Album ? "note/" : "video/") + Id;
+            Direct = "https://www.douyin.com/" + (Article ? "article/" : Album ? "note/" : "video/") + Id;
         }
 
         static Reply Data(byte[] bytes, string type)
@@ -74,6 +75,9 @@ internal static class OfflineUI
                 object item = new { aweme_id = Id, desc = "样片", video = motion };
                 if (Album) item = new { aweme_id = Id, desc = "图集",
                     images = new[] { new { uri = "offline-slide", url_list = new[] { Alternative, Photo }, video = motion } } };
+                if (Article) item = new { aweme_id = Id, aweme_type = 163, article_info = new {
+                    article_id = Id, article_title = "散步手记", has_more = false,
+                    article_content = new JavaScriptSerializer().Serialize(new { markdown = "第一段。\n\n第二段。" }) } };
                 post = new JavaScriptSerializer().Serialize(item);
                 return Data(Encoding.UTF8.GetBytes(post), "application/json");
             }
@@ -139,7 +143,8 @@ internal static class OfflineUI
             "3.12 :6pm DEf:/ 06/02 t@X.qq 第二条短片 #风景  {0} 复制此链接，打开Dou音搜索，直接观看视频！",
             "7.14 复制打开抖音，看看【示例作者的图文作品】山路 #散步 {0} gHi:/ 06/03 :8pm t@x.qq",
             "6.37 图文示例🤣 这里有 87 张图片，欢迎查看。\r\n#测试 #天际线  {0} 复制此链接，打开抖音搜索，直接观看视频！ t@X.QQ 06/04 JKl:/ :5pm",
-            "{0}", "{0}", "{0}", "{0}"
+            "{0}", "{0}", "{0}", "{0}",
+            "8.91 :8pm 散步手记 #旅行  {0} 复制此链接，打开抖音搜索，直接观看视频！"
         };
         timer.Start();
         int failed = 0;
@@ -172,7 +177,7 @@ internal static class OfflineUI
                 }
                 if (formats.IsEnabled != (i == 5) || auto.IsChecked != (i != 5))
                     throw new Exception("Image controls did not follow selected save mode.");
-                bool direct = i >= 6;
+                bool direct = i >= 6 && !current.Article;
                 string[] previous = Directory.GetFiles(output);
                 openedPicker = false;
                 input.Text = String.Format(templates[i], direct ? current.Direct : current.ShortUrl);
@@ -189,8 +194,15 @@ internal static class OfflineUI
                 bool ok = !openedPicker && current.Redirects == (direct ? 0 : 1) && current.Pages == 1 &&
                     current.Reviews == (i == 7 ? 1 : 0) &&
                     action.Text == "打开所在文件夹" && added.Length == 1 &&
-                    added[0].EndsWith(current.Id + (current.Album ? ".zip" : ".mp4"), StringComparison.Ordinal);
-                if (ok && current.Album)
+                    added[0].EndsWith(current.Id + (current.Article ? ".txt" : current.Album ? ".zip" : ".mp4"), StringComparison.Ordinal);
+                if (ok && current.Article)
+                {
+                    string article = File.ReadAllText(added[0], new UTF8Encoding(false, true));
+                    ok = article.Contains("第一段。") && article.Contains("第二段。") &&
+                        details.Visibility == Visibility.Collapsed && status.Text.Contains("已保存文章 TXT") &&
+                        status.Text.Contains("2 段") && status.Text.Contains("个字符");
+                }
+                else if (ok && current.Album)
                 {
                     string name = i == 3 ? "001.webp" : "001.png";
                     using (var zip = new ZipArchive(File.OpenRead(added[0]), ZipArchiveMode.Read))
@@ -206,7 +218,7 @@ internal static class OfflineUI
                 else if (ok) ok = File.ReadAllBytes(added[0]).SequenceEqual(video) && details.Visibility == Visibility.Collapsed;
                 if (!ok) ++failed;
                 Console.WriteLine("{0} {1} {2} {3} picker={4} newFiles={5} {6}", ok ? "OK" : "FAIL", i + 1,
-                    i < 4 ? "share" : direct ? "direct" : "short", current.Album ? "album" : "video",
+                    i < 4 || current.Article ? "share" : direct ? "direct" : "short", current.Article ? "article" : current.Album ? "album" : "video",
                     openedPicker, added.Length, status.Text);
             }
             if (failed > 0) throw new Exception(failed + " single-post UI failures.");

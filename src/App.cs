@@ -14,10 +14,10 @@ using System.Windows.Markup;
 using System.Windows.Media;
 
 [assembly: AssemblyTitle("拾映 · 抖音作品保存")]
-[assembly: AssemblyDescription("按博主主页勾选作品，保存视频、高清图片和实况片段")]
+[assembly: AssemblyDescription("从抖音作品或博主主页保存视频、图文、实况照片和文章")]
 [assembly: AssemblyProduct("拾映")]
-[assembly: AssemblyVersion("1.9.6.0")]
-[assembly: AssemblyFileVersion("1.9.6.0")]
+[assembly: AssemblyVersion("1.9.8.0")]
+[assembly: AssemblyFileVersion("1.9.8.0")]
 
 namespace ClipSave
 {
@@ -147,20 +147,19 @@ namespace ClipSave
             Get<Button>("Help").Click += delegate
             {
                 MessageBox.Show(Window, "复制抖音作品或博主主页链接，粘贴到拾映，点击「识别并保存」。\n\n"
-                    + "博主主页　先显示作品列表。可按标题搜索，筛选视频或图文，勾选后点「下载所选」。全选只选中当前筛选结果。先预览前 15 条。点「加载更多」可直接选择全部或指定序号范围。\n\n"
-                    + "作品清单　可粘贴多条完整的抖音作品网址，每行一条，也可导入 UTF-8 格式的 TXT 清单。仅下载勾选的条目。\n\n"
+                    + "文章　单条和批量保存都能自动识别文章。纯文字保存为 UTF-8 编码的 TXT，有插图时将正文和按顺序编号的插图打包成 ZIP。\n\n"
+                    + "博主主页　首次最多预览 15 条，点「加载更多」可选择全部或指定范围。按标题、作品号或类型筛选，勾选后点「下载所选」。\n"
+                    + "核验类型　检查已加载的待核验作品。含实况照片的整组图文归入「实况」。「文字」和「其他」可筛选，未必能保存。\n"
+                    + "作品清单　可粘贴多条完整的作品网址，每行一条，也可导入 UTF-8 格式的 TXT 清单。仅下载勾选的条目。\n\n"
                     + "推荐保存　静态图优先选高分辨率，同尺寸优先 JPEG 或 PNG。选中 WebP 时，静态图转 PNG，动图转 GIF。视频和实况片段保留平台格式。\n\n"
                     + "原样保存　保留平台提供的格式，可能包含 WebP 图片和 MOV 视频。平台可能已转码，不能保证与作者上传的文件一致。\n\n"
                     + "兼容格式　可指定 JPEG 或 PNG，透明图保留 PNG，动图保留动画。普通 MOV 视频通过本机 FFmpeg 无损转封装为 MP4。\n\n"
-                    + "图文会打包成 ZIP，按作品顺序保留编号。图片和实况片段优先保存可用的高画质版本。保存后点「画质详情」核对来源和保存尺寸，批量下载可切换作品。\n"
-                    + "全部　　保留所有图片及可用的实况片段。\n"
-                    + "仅图片　只保存图片文件。\n"
-                    + "仅实况　保存实况照片及其动态片段，跳过普通图片。\n\n"
-                    + "独立的图片与实况片段使用相同编号，例如 002.jpg 和 002.mp4。实况片段保留平台提供的格式。\n\n"
+                    + "图文　图片和实况片段分别优选高画质，按顺序打包成 ZIP。同编号的照片和片段配对，例如 002.jpg 和 002.mp4。\n"
+                    + "「全部」保留所有素材，「仅图片」跳过独立片段，「仅实况」跳过普通图片。保存后点「画质详情」核对来源和保存尺寸，批量下载可切换作品。\n\n"
                     + "只处理自己创作或已获授权的公开作品。若平台仅提供静态图，将无法取得实况片段。程序不会清除画面中原有的标识。\n\n"
                     + "复查画质　默认不使用登录状态。勾选后，拾映用本机已保存的登录在后台核对公开图文和实况片段。抖音可能记录访问，画质不一定提高。登录不可用时按公开结果保存，不弹出登录窗口。\n\n"
                     + "主页加载更多　选择范围后使用本机登录状态。抖音要求登录或验证时会打开网页。共用电脑请在使用后点击右上角「清除登录」。\n"
-                    + "Enter 识别　·　Esc 取消或返回", "使用帮助  ·  拾映 1.9.6", MessageBoxButton.OK, MessageBoxImage.Information);
+                    + "Enter 识别　·　Esc 取消或返回", "使用帮助  ·  拾映 1.9.8", MessageBoxButton.OK, MessageBoxImage.Information);
             };
             foreach (string name in new[] { "All", "Images", "Live" })
                 Get<RadioButton>(name).Checked += delegate
@@ -480,7 +479,18 @@ namespace ClipSave
                 downloadIcon.Visibility = Visibility.Collapsed;
                 string dims = String.IsNullOrEmpty(downloader.SavedSize) ? "" : downloader.SavedSize + "　";
                 string mode = downloader.PreserveSource ? "原样保存　" : downloader.UsedAlternate ? "平台 MP4　" : downloader.Remuxed ? "无损转封装　" : "";
-                if (downloader.ImageCount + downloader.MotionCount != 0)
+                if (downloader.ArticleCharacters > 0)
+                {
+                    bool partial = downloader.MissingCount > 0;
+                    string format = String.Equals(Path.GetExtension(file), ".zip", StringComparison.OrdinalIgnoreCase) ? "ZIP" : "TXT";
+                    string summary = "已保存文章 " + format + "　" + downloader.ArticleParagraphs + " 段 · " +
+                        downloader.ArticleCharacters + " 个字符";
+                    if (downloader.ArticleImages > 0) summary += " · " + downloader.ArticleImages + " 张插图";
+                    if (partial) summary += "\n" + downloader.MissingCount + " 张插图未保存";
+                    Info(summary, partial ? Brushes.DarkGoldenrod : Success);
+                    status.ToolTip = file + "\n" + summary;
+                }
+                else if (downloader.ImageCount + downloader.MotionCount != 0)
                 {
                     bool partial = downloader.MissingCount != 0;
                     string summary = downloader.ImageCount + " 张图片";

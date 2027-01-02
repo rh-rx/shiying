@@ -14,7 +14,7 @@ namespace ClipSave
         static readonly Regex Link = new Regex(
             @"(?<![a-z0-9_.@/=-])(?:https?://)?(?:(?:www|v|m|jingxuan)\.)?(?:douyin|iesdouyin)\.com/[a-z0-9_./%~?&=+#,:@!-]*",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(300));
-        static readonly Regex PathId = new Regex(@"^/(?:share/)?(?:video|note|slides|images)/([0-9]{15,21})(?:/|$)", RegexOptions.IgnoreCase);
+        static readonly Regex PathId = new Regex(@"^/(?:share/)?(?:video|note|slides|images|article)/([0-9]{15,21})(?:/|$)", RegexOptions.IgnoreCase);
         static readonly Regex QueryId = new Regex(@"[?&](?:modal_id|aweme_id|item_id|vid)=([0-9]{15,21})(?:&|$)", RegexOptions.IgnoreCase);
         static readonly Regex ShortPath = new Regex(@"^/[a-zA-Z0-9_-]{3,90}/?$");
         static readonly Regex Creator = new Regex(@"^/(?:share/)?user/([A-Za-z0-9_-]{6,180})/?$", RegexOptions.IgnoreCase);
@@ -65,6 +65,11 @@ namespace ClipSave
         {
             if (!Allowed(uri, false) || uri.Host == "v.douyin.com" || Id(uri).Length != 0) return "";
             return Creator.Match(uri.AbsolutePath).Groups[1].Value;
+        }
+
+        public static bool LooksLikeArticle(Uri uri)
+        {
+            return Allowed(uri, false) && Regex.IsMatch(uri.AbsolutePath, @"^/(?:share/)?article/[0-9]{15,21}(?:/|$)", RegexOptions.IgnoreCase);
         }
 
         public static bool LooksLikeGallery(Uri uri)
