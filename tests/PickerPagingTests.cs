@@ -283,6 +283,46 @@ internal static class PickerPagingTests
         }
     }
 
+    sealed class UnderreportedFeed : IProfile
+    {
+        public string Name { get { return "主页标注偏少"; } }
+        public int Total { get { return 17; } }
+        internal readonly List<string> Calls = new List<string>();
+        public void Dispose() { }
+
+        public ProfilePage Load(string cursor, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Calls.Add(cursor);
+            // Each page repeats the last card of the preceding page.
+            switch (cursor)
+            {
+                case "15": return Page("17", 15, 3); // exactly the reported total
+                case "17": return Page("18", 17, 2); // one extra, still not the end
+                case "18": return Page("0", 18, 2);
+                default: throw new Exception("unexpected cursor");
+            }
+        }
+    }
+
+    static void BeyondReportedTotal()
+    {
+        using (var feed = new UnderreportedFeed())
+        {
+            var picker = new Picker(feed, Page("15", 1, 15), "");
+            var w = picker.Window;
+            Wait(picker.LoadAll());
+            Check(feed.Calls.SequenceEqual(new[] { "15", "17", "18" }),
+                "continue at and beyond the profile total while a next page exists");
+            Check(picker.Rows.Select(r => r.Post.Id).SequenceEqual(Enumerable.Range(1, 19).Select(Id)),
+                "19 unique cards in order despite the reported total of 17");
+            Check(((Border)w.FindName("Missing")).Visibility == Visibility.Visible &&
+                ((TextBlock)w.FindName("MissingCount")).Text == "多 2 条", "surplus at last page");
+            Check(!((Button)w.FindName("More")).IsEnabled, "stop at the last page");
+            Click(w, "CancelPicker");
+        }
+    }
+
     static void Recovery(bool stalled)
     {
         using (var feed = new Feed { FailOnce = !stalled, Stalled = stalled })
@@ -503,6 +543,7 @@ internal static class PickerPagingTests
             StopVerification(false);
             StopVerification(true);
             AcrossPages();
+            BeyondReportedTotal();
             Recovery(false);
             Recovery(true);
             RangeSelection();
@@ -514,7 +555,7 @@ internal static class PickerPagingTests
             BrowserFailure(false);
             BrowserFailure(true);
             app.Shutdown();
-            Console.WriteLine("Passed: offline picker, 149 unique posts, seven filters, counts, type verification, cancellation, selections, duplicate pages, background reads, login recovery and retries");
+            Console.WriteLine("Passed: offline picker, 149 unique posts, seven filters, counts, type verification, cancellation, selections, duplicate pages, underreported totals, background reads, login recovery and retries");
             return 0;
         }
         catch (Exception e) { Console.WriteLine(e); return 1; }

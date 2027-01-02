@@ -35,6 +35,7 @@ internal static class BatchTests
     sealed class Fake : ITransport
     {
         public readonly List<string> Requests = new List<string>();
+        public bool Recovered;
 
         public Reply Send(Uri uri, bool media, CancellationToken token)
         {
@@ -49,12 +50,12 @@ internal static class BatchTests
             }
             if (uri.AbsolutePath.EndsWith("/slidesinfo/")) return new Reply { Status = 403 };
             string id = uri.AbsolutePath.TrimEnd('/').Split('/').Last();
-            if (id == Post(3).Id) throw new IOException("private-test-value " + Missing);
-            if (id == Post(7).Id) return new Reply { Status = 404 };
+            if (!Recovered && id == Post(3).Id) throw new IOException("private-test-value " + Missing);
+            if (!Recovered && id == Post(7).Id) return new Reply { Status = 404 };
             object post = new { aweme_id = id, desc = "测试", video = new { play_addr = Clip } };
             if (id == Post(5).Id || id == Post(6).Id)
             {
-                string[] urls = id == Post(5).Id ? new[] { Photo, Missing } : new[] { Photo };
+                string[] urls = id == Post(5).Id && !Recovered ? new[] { Photo, Missing } : new[] { Photo };
                 post = new { aweme_id = id, desc = "相册", images = urls.Select(u => new { url_list = new[] { u } }).ToArray() };
             }
             return Data(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(post)), "application/json");
@@ -78,6 +79,8 @@ internal static class BatchTests
         Check(fake.Requests.SequenceEqual(new[] { Page(4), Clip, Page(3), Page(1), Clip, Page(7) }), "only selected posts");
         Check(result.Saved == 2 && result.Partial == 0 && result.Failed == 2 && !result.Cancelled, "continue after failure");
         Check(result.Notes.Count == 2 && result.Notes.All(s => !s.Contains("private-test-value")), "private diagnostics");
+        Check(result.Total == 4 && result.Issues.Select(i => i.Position).SequenceEqual(new[] { 2, 4 }) &&
+            result.Issues.All(i => !i.Partial && !i.Reason.Contains("private-test-value")), "ordered failures");
         Check(result.Reports.Count == 0, "ordinary video has no photo report");
         Check(result.LastPath.EndsWith(Post(1).Id + ".mp4"), "last successful file survives final failure");
         Check(Directory.GetFiles(root).Length == 2 && Directory.GetFiles(root).All(path =>
@@ -112,11 +115,110 @@ internal static class BatchTests
             }, stop.Token), (i, total, p) => current = i, stop.Token);
             Check(current == 2 && result.Cancelled && result.Saved == 1 && result.Failed == 0 && result.Notes.Count == 0,
                 "cancellation keeps earlier successes");
+            Check(result.Unfinished.Select(p=>p.Id).SequenceEqual(new[]{Post(9).Id,Post(10).Id}) &&
+                result.Issues.Count == 0, "cancelled and not started are not failures");
             Check(File.Exists(result.LastPath) && result.LastPath.EndsWith(Post(8).Id + ".mp4"), "last file before cancellation");
             Check(fake.Requests.SequenceEqual(new[] { Page(8), Clip, Page(9), Clip }), "no later requests");
             result = Batch.Run(posts, root, null, (i, total, p) => ++current, stop.Token);
-            Check(current == 2 && result.Cancelled && result.Saved == 0 && result.Failed == 0, "pre-cancelled batch");
+            Check(current == 2 && result.Cancelled && result.Saved == 0 && result.Failed == 0 &&
+                result.Unfinished.Count == posts.Length, "pre-cancelled batch");
         }
+    }
+
+    static void Retry()
+    {
+        var posts = new[] { Post(1), Post(3), Post(5), Post(7), Post(6), Post(3) };
+        posts[2].ApplyKind(PostKind.LivePhoto,true);
+        posts[2].Cover = Missing;
+        var first = Batch.Run(posts,root,() => new Downloader(new Fake(),null,CancellationToken.None)
+            { Mode=GalleryMode.Images },null,CancellationToken.None);
+        Check(first.Total==5 && first.Failed==2 && first.Saved==3 && first.Partial==1 &&
+            first.Issues.Count==3 && first.Reports.Count==2,"mixed outcome");
+        var album=first.Issues.Single(i=>i.Partial);
+        Check(album.Position==3 && album.Post.Kind==PostKind.LivePhoto && album.Post.Confirmed &&
+            album.Post.Cover=="" && album.Reason.Contains("1 项"),"preserve metadata but drop CDN URL");
+        var net = new Fake { Recovered=true };
+        Func<Downloader> create = () => new Downloader(net,null,CancellationToken.None) { Mode=GalleryMode.Images };
+        var fixedOne = Batch.Retry(first, new[]{Post(1),Post(3),Post(3),Post(80)}, root, create,
+            (n,total,post)=>Check(n==1 && total==1 && post.Id==Post(3).Id,"progress counts only eligible selection"),
+            CancellationToken.None);
+        Check(net.Requests.SequenceEqual(new[]{Page(3),Clip}),"retry ignores successful, duplicate and foreign IDs");
+        Check(first.Issues.Count==3 && first.Saved==3 && fixedOne.Total==5 && fixedOne.Saved==4 &&
+            fixedOne.Failed==1 && fixedOne.Partial==1 && fixedOne.Issues.Select(i=>i.Position).SequenceEqual(new[]{3,4}),
+            "retry merges without mutating prior snapshot");
+        var failedAlbum = Batch.Retry(fixedOne, new[]{Post(5)},root,
+            ()=>{throw new IOException(Missing);},null,CancellationToken.None);
+        Check(failedAlbum.Saved==4 && failedAlbum.Failed==1 && failedAlbum.Partial==1 &&
+            failedAlbum.Issues[0].Reason.Contains("重试失败") && failedAlbum.Reports.Count==2 &&
+            failedAlbum.LastPath==fixedOne.LastPath,"failed retry keeps old partial file");
+        var all = Batch.Retry(failedAlbum, posts, root, create, null, CancellationToken.None);
+        Check(all.Total==5 && all.Saved==5 && all.Failed==0 && all.Partial==0 && all.Notes.Count==0 &&
+            all.Issues.Count==0 && all.Reports.Count==2 && all.Reports[0].Label.Contains("第 3 条") &&
+            all.Reports[1].Label.Contains("第 5 条"),"partial becomes full, update original report in place");
+        Check(Directory.GetFiles(root,"*_"+Post(5).Id+"*.zip").Length>=2,"partial retry preserves prior ZIP");
+        net.Requests.Clear();
+        var same = Batch.Retry(all, posts, root, create, null, CancellationToken.None);
+        Check(same.Saved==5 && net.Requests.Count==0,"replaying finished queue makes no requests");
+        using (var stop = new CancellationTokenSource())
+        {
+            var cancelled = Batch.Retry(first, posts,root,create,
+                (n,t,p)=>{if(n==2)stop.Cancel();},stop.Token);
+            Check(cancelled.Cancelled && cancelled.Saved==4 && cancelled.Failed==1 && cancelled.Partial==1 &&
+                cancelled.Unfinished.Count==0 && cancelled.Issues.Select(i=>i.Position).SequenceEqual(new[]{3,4}) &&
+                net.Requests.SequenceEqual(new[]{Page(3),Clip}),"cancel retry keeps unprocessed issues");
+        }
+        using (var stop = new CancellationTokenSource())
+        {
+            var a = Batch.Run(posts,root,()=>new Downloader(new Fake(),null,stop.Token),
+                (n,t,p)=>{if(n==3)stop.Cancel();},stop.Token);
+            var b = Batch.Retry(a,posts,root,create,null,CancellationToken.None);
+            Check(b.Saved==2 && b.Failed==0 && b.Unfinished.Count==3 && b.Total==5 &&
+                b.Unfinished.Select(p=>p.Id).SequenceEqual(new[]{Post(5).Id,Post(7).Id,Post(6).Id}),
+                "initial cancellation is recorded separately from retry");
+        }
+    }
+
+    static void Export()
+    {
+        string file=Path.Combine(root,"清单.txt");
+        var items=new List<BatchIssue>();
+        var post=Post(5);
+        post.Title="春日 & 风景😀\r\n# 分享 "+Missing;
+        post.Cover=Missing;
+        items.Add(new BatchIssue{Post=post,Position=2,Partial=true,Reason="1 项未保存。"});
+        items.Add(items[0]);
+        var single=Batch.Export(items,file);
+        var text=File.ReadAllText(single.Single(),new UTF8Encoding(true,true));
+        Check(text.StartsWith("# 拾映作品清单\r\n") && text.Contains("春日 & 风景😀") &&
+            text.Contains("部分保存") && text.Contains("1 项未保存") &&
+            !text.Contains("private-test-value") && !text.Contains("sig="),"safe UTF-8 clear text");
+        var one=PostList.Parse(text).Posts.Single();
+        Check(one.Id==post.Id && one.IsGallery && one.Title.Contains("春日 & 风景😀"),"single-item import with title");
+        var collision=Batch.Export(items,file);
+        Check(collision.Single()!=file && File.ReadAllText(file)==text,"never overwrite an existing file");
+        for (int i=100;i<605;i++)
+        {
+            var p=Post(i);
+            p.Title=new string('长',180)+new[]{"示例.org","abc.net，文字","ABC:/","&#10;# 标题",
+                "file:///C:/private-test-value","https：／／test.invalid/private-test-value",
+                "C:\\Users\\private-test-value","签名 ?sig=private-test-value"}[i%8];
+            if (i==300) p.Title=new string('测',511)+"🌊"+new string('试',500);
+            if (i==400) p.IsArticle=true;
+            items.Add(new BatchIssue{Post=p,Position=i,Reason="请稍后重试。"});
+        }
+        var parts=Batch.Export(items,file);
+        Check(parts.Count>1 && parts[0].EndsWith("-001.txt"),"large list split into numbered parts");
+        var returned=new List<ProfilePost>();
+        foreach (string path in parts)
+        {
+            var str=File.ReadAllText(path,new UTF8Encoding(true,true));
+            Check(str.Length<=32768 && new FileInfo(path).Length<=131072 &&
+                !str.Contains("private-test-value") && !str.Contains("\ufffd"),"clean import within both limits");
+            returned.AddRange(PostList.Parse(str).Posts);
+        }
+        Check(returned.Count==506 && returned.Select(p=>p.Id).SequenceEqual(items.Select(i=>i.Post.Id).Distinct()) &&
+            returned.Single(p=>p.Id==Post(400).Id).IsArticle,"re-import all files in order");
+        Check(Batch.Export(new BatchIssue[0],file).Count==0,"empty export creates nothing");
     }
 
     public static int Main()
@@ -141,7 +243,10 @@ internal static class BatchTests
             var failures = Batch.Run(Enumerable.Range(1, 30).Select(Post).ToArray(), root,
                 () => { throw new IOException(Missing); }, null, CancellationToken.None);
             Check(failures.Failed == 30 && failures.Notes.Count == 21 && failures.Notes.Last().Contains("10"), "bounded notes");
-            Console.WriteLine("Passed: offline selection, deduplication, failures, partial albums and cancellation");
+            Check(failures.Issues.Count == 30 && failures.Issues.Last().Position == 30, "unbounded retry list");
+            Retry();
+            Export();
+            Console.WriteLine("Passed: offline selection, deduplication, partial results, retry, cancellation and TXT round trips");
             return 0;
         }
         finally

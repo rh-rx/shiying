@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -16,8 +17,8 @@ using System.Windows.Media;
 [assembly: AssemblyTitle("拾映 · 抖音作品保存")]
 [assembly: AssemblyDescription("从抖音作品或博主主页保存视频、图文、实况照片和文章")]
 [assembly: AssemblyProduct("拾映")]
-[assembly: AssemblyVersion("1.9.8.0")]
-[assembly: AssemblyFileVersion("1.9.8.0")]
+[assembly: AssemblyVersion("1.9.9.0")]
+[assembly: AssemblyFileVersion("1.9.9.0")]
 
 namespace ClipSave
 {
@@ -55,6 +56,8 @@ namespace ClipSave
         readonly FrameworkElement downloadIcon, notice;
         readonly Brush border;
         readonly Func<ITransport> createTransport;
+        readonly Button issuesButton;
+        BatchResult lastBatch;
         string saved;
         CancellationTokenSource operation;
         bool closing;
@@ -88,6 +91,8 @@ namespace ClipSave
             cancel = Get<Button>("Cancel");
             qualityPage = Get<Grid>("QualityPage");
             qualityButton = Get<Button>("QualityButton");
+            issuesButton = Get<Button>("BatchIssues");
+            issuesButton.Click += async delegate { await ReviewIssues(); };
             qualityPosts = Get<ComboBox>("QualityPosts");
             sessionReview = Get<CheckBox>("SessionReview");
             sessionReview.Checked += delegate { Reset(); };
@@ -150,7 +155,8 @@ namespace ClipSave
                     + "文章　单条和批量保存都能自动识别文章。纯文字保存为 UTF-8 编码的 TXT，有插图时将正文和按顺序编号的插图打包成 ZIP。\n\n"
                     + "博主主页　首次最多预览 15 条，点「加载更多」可选择全部或指定范围。按标题、作品号或类型筛选，勾选后点「下载所选」。\n"
                     + "核验类型　检查已加载的待核验作品。含实况照片的整组图文归入「实况」。「文字」和「其他」可筛选，未必能保存。\n"
-                    + "作品清单　可粘贴多条完整的作品网址，每行一条，也可导入 UTF-8 格式的 TXT 清单。仅下载勾选的条目。\n\n"
+                    + "作品清单　可粘贴多条完整的作品网址，每行一条，也可导入 UTF-8 格式的 TXT 清单。仅下载勾选的条目。\n"
+                    + "失败清单　批量保存后可查看原因、勾选重试或导出清单。重试使用主窗口当前的目录和设置。部分保存的作品需单独勾选，将整条另存。开始下一批或退出前，请导出要保留的清单。\n\n"
                     + "推荐保存　静态图优先选高分辨率，同尺寸优先 JPEG 或 PNG。选中 WebP 时，静态图转 PNG，动图转 GIF。视频和实况片段保留平台格式。\n\n"
                     + "原样保存　保留平台提供的格式，可能包含 WebP 图片和 MOV 视频。平台可能已转码，不能保证与作者上传的文件一致。\n\n"
                     + "兼容格式　可指定 JPEG 或 PNG，透明图保留 PNG，动图保留动画。普通 MOV 视频通过本机 FFmpeg 无损转封装为 MP4。\n\n"
@@ -159,7 +165,7 @@ namespace ClipSave
                     + "只处理自己创作或已获授权的公开作品。若平台仅提供静态图，将无法取得实况片段。程序不会清除画面中原有的标识。\n\n"
                     + "复查画质　默认不使用登录状态。勾选后，拾映用本机已保存的登录在后台核对公开图文和实况片段。抖音可能记录访问，画质不一定提高。登录不可用时按公开结果保存，不弹出登录窗口。\n\n"
                     + "主页加载更多　选择范围后使用本机登录状态。抖音要求登录或验证时会打开网页。共用电脑请在使用后点击右上角「清除登录」。\n"
-                    + "Enter 识别　·　Esc 取消或返回", "使用帮助  ·  拾映 1.9.8", MessageBoxButton.OK, MessageBoxImage.Information);
+                    + "Enter 识别　·　Esc 取消或返回", "使用帮助  ·  拾映 1.9.9", MessageBoxButton.OK, MessageBoxImage.Information);
             };
             foreach (string name in new[] { "All", "Images", "Live" })
                 Get<RadioButton>(name).Checked += delegate
@@ -306,6 +312,7 @@ namespace ClipSave
             Get<Grid>("Dashboard").Visibility = show ? Visibility.Collapsed : Visibility.Visible;
             qualityPage.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("ClearLogin").IsEnabled = !show && operation == null;
+            issuesButton.IsEnabled = !show && operation == null;
             if (show) qualityReport.Focus();
             else qualityButton.Focus();
         }
@@ -329,6 +336,7 @@ namespace ClipSave
             Get<StackPanel>("Sources").IsEnabled = !active;
             Get<Button>("Import").IsEnabled = !active;
             Get<Button>("ClearLogin").IsEnabled = !active;
+            issuesButton.IsEnabled = !active;
             Get<StackPanel>("Formats").IsEnabled = !active && Compatible;
             paste.IsEnabled = clear.IsEnabled = choose.IsEnabled = !active;
             save.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
@@ -383,42 +391,129 @@ namespace ClipSave
 
         internal async Task Start()
         {
-            if (operation != null) return;
+            if (await StartRequest() && !closing) await ReviewIssues();
+        }
+
+        Func<Downloader> NewDownloader(CancellationTokenSource cts, Action<Transfer> report)
+        {
+            // Capture UI choices on the dispatcher, before the first request.
+            var mode=SelectedMode();
+            var format=SelectedFormat();
+            bool keep=!Compatible, clean=Recommended, review=sessionReview.IsChecked==true;
+            return ()=>new Downloader(createTransport(),report,cts.Token) {
+                Mode=mode, Format=format, PreserveSource=keep, CleanImages=clean, ReviewWithLogin=review,
+                ConfirmAlternate=question=>Window.Dispatcher.Invoke(()=>
+                    !closing && !cts.IsCancellationRequested && MessageBox.Show(Window, question,
+                    "原片无法无损转封装", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)==MessageBoxResult.Yes)
+            };
+        }
+
+        Task<BatchResult> SaveBatch(IList<ProfilePost> selected, BatchResult previous, string directory,
+            CancellationTokenSource cts)
+        {
+            string prefix="";
+            IProgress<Transfer> updates=new Progress<Transfer>(p=>{
+                if(operation==cts && !cts.IsCancellationRequested)Refresh(p);
+            });
+            Action<Transfer> report=p=>{p.Message=prefix+p.Message;updates.Report(p);};
+            var create=NewDownloader(cts,report);
+            Action<int,int,ProfilePost> begin=(n,total,post)=>{
+                prefix=(previous==null?"第 ":"重试 ")+n+" / "+total+" 条　";
+                report(new Transfer{Title=post.Title, Message="正在识别作品…"});
+            };
+            return Task.Run(()=>previous==null
+                ? Batch.Run(selected,directory,create,begin,cts.Token)
+                : Batch.Retry(previous,selected,directory,create,begin,cts.Token));
+        }
+
+        void ShowBatchResult(BatchResult result, bool retried)
+        {
+            lastBatch=result.Issues.Count==0 ? null : result;
+            issuesButton.Visibility=lastBatch==null ? Visibility.Collapsed : Visibility.Visible;
+            issuesButton.Content=(result.Failed>0?"失败清单":"待核对")+"  "+result.Issues.Count;
+            saved=result.LastPath;
+            if(!String.IsNullOrEmpty(saved))
+            {
+                saveText.Text="打开所在文件夹";
+                save.ToolTip=Path.GetDirectoryName(saved);
+                downloadIcon.Visibility=Visibility.Collapsed;
+            }
+            string summary=(result.Cancelled?"已取消　":retried?"重试完成　":"批量完成　")+
+                "已保存 "+result.Saved+" / "+result.Total+" 条";
+            if(result.Partial>0)summary+="，其中 "+result.Partial+" 条需核对";
+            if(result.Failed>0)summary+="，失败 "+result.Failed+" 条";
+            if(result.Unfinished.Count>0)summary+="，未完成 "+result.Unfinished.Count+" 条";
+            SetQuality(result.Reports,true);
+            if(result.Issues.Count>0)summary+="\n点击右上角「"+(result.Failed>0?"失败清单":"待核对")+"」查看原因、导出或重试";
+            else if(result.Reports.Count>0)summary+="\n"+result.Reports.Count+" 条图文可查看画质详情";
+            Info(summary,result.Cancelled?Muted:result.Saved==0?Error:result.Issues.Count>0?Brushes.DarkGoldenrod:Success);
+        }
+
+        internal async Task ReviewIssues()
+        {
+            if(operation!=null || closing || lastBatch==null)return;
+            try
+            {
+                while(lastBatch!=null && !closing)
+                {
+                    var directory=folder.Text;
+                    var retry=new RetryWindow(lastBatch,directory);
+                    if(Window.IsVisible)retry.Window.Owner=Window;
+                    retry.Window.ShowDialog();
+                    if(retry.Selection==null || retry.Selection.Count==0 || closing)return;
+                    var chosen=retry.Selection.ConvertAll(issue=>issue.Post);
+                    Reset();
+                    SetBusy(true);
+                    var cts=operation=new CancellationTokenSource();
+                    try
+                    {
+                        var result=await SaveBatch(chosen,lastBatch,directory,cts);
+                        ShowBatchResult(result,true);
+                        if(result.Cancelled)return;
+                    }
+                    finally
+                    {
+                        operation=null;
+                        cts.Dispose();
+                        SetBusy(false);
+                        if(closing)Window.Close();
+                    }
+                }
+            }
+            catch(Exception ex){Info(ErrorText(ex), Error);}
+        }
+
+        async Task<bool> StartRequest()
+        {
+            if (operation != null) return false;
             if (!String.IsNullOrEmpty(saved))
             {
                 if (File.Exists(saved))
                 {
                     try { Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "/select,\"" + saved + "\""); }
                     catch (Win32Exception) { Info("无法打开文件夹，请直接前往保存位置。", Error); }
-                    return;
+                    return false;
                 }
                 Reset();
                 Info("文件已被移动或删除，可以重新保存。", Muted);
-                return;
+                return false;
             }
             string text = input.Text, directory = folder.Text;
             ProfilePage list;
             Uri link = null;
             try { list=PostList.Parse(text); if(list==null)link=Links.Extract(text); }
-            catch (Exception ex) { input.Focus(); Info(ErrorText(ex), Error); return; }
+            catch (Exception ex) { input.Focus(); Info(ErrorText(ex), Error); return false; }
             Reset();
             SetBusy(true);
             var cts = operation = new CancellationTokenSource();
+
             var updates = new Progress<Transfer>(p =>
             {
                 if (operation == cts && !cts.IsCancellationRequested) Refresh(p);
             });
             try
             {
-                var downloader = new Downloader(createTransport(), ((IProgress<Transfer>)updates).Report, cts.Token);
-                downloader.Mode = SelectedMode();
-                downloader.PreserveSource = !Compatible;
-                downloader.CleanImages = Recommended;
-                downloader.ReviewWithLogin = sessionReview.IsChecked == true;
-                downloader.Format = SelectedFormat();
-                downloader.ConfirmAlternate = question => Window.Dispatcher.Invoke(() =>
-                    !closing && !cts.IsCancellationRequested && MessageBox.Show(Window, question,
-                        "原片无法无损转封装", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
+                var downloader=NewDownloader(cts, ((IProgress<Transfer>)updates).Report)();
                 Uri target=list==null?await Task.Run(()=>downloader.ResolveTarget(link)):null;
                 string creator=target==null?"":Links.ProfileId(target);
                 if(list!=null||creator.Length!=0)
@@ -436,41 +531,11 @@ namespace ClipSave
                         if(Window.IsVisible)picker.Window.Owner=Window;
                         picker.Window.ShowDialog();
                     }
-                    if(picker.Selection==null||picker.Selection.Count==0){Info("已取消选择，未下载作品",Muted);return;}
-                    string prefix="";
-                    Action<Transfer> report=p=>{
-                        p.Message=prefix+p.Message;
-                        ((IProgress<Transfer>)updates).Report(p);
-                    };
-                    Func<Downloader> create=()=>new Downloader(createTransport(),report,cts.Token){
-                        Mode=downloader.Mode,Format=downloader.Format,PreserveSource=downloader.PreserveSource,
-                        CleanImages=downloader.CleanImages,ReviewWithLogin=downloader.ReviewWithLogin,
-                        ConfirmAlternate=downloader.ConfirmAlternate
-                    };
-                    var result=await Task.Run(()=>Batch.Run(picker.Selection,directory,create,(n,total,post)=>{
-                        prefix="第 "+n+" / "+total+" 条　";
-                        report(new Transfer{Title=post.Title,Message="正在识别作品…"});
-                    },cts.Token));
-                    saved=result.LastPath;
-                    if(!String.IsNullOrEmpty(saved))
-                    {
-                        saveText.Text="打开所在文件夹";save.ToolTip=directory;downloadIcon.Visibility=Visibility.Collapsed;
-                    }
-                    string summary=(result.Cancelled?"已取消　":"批量完成　")+"已保存 "+result.Saved+" / "+picker.Selection.Count+" 条";
-                    if(result.Partial>0)summary+="，其中 "+result.Partial+" 条需核对";
-                    if(result.Failed>0)summary+="，失败 "+result.Failed+" 条";
-                    SetQuality(result.Reports, true);
-                    if (result.Reports.Count > 0)
-                        summary += "\n" + (result.Reports.Count == 1 ? result.Reports[0].Summary : result.Reports.Count + " 条图文可查看画质详情");
-                    string details=String.Join("\n",result.Notes);
-                    Info(summary,result.Saved==0?Error:result.Cancelled||result.Notes.Count>0?Brushes.DarkGoldenrod:Success);
-                    if(details.Length>0)
-                    {
-                        status.ToolTip=details;
-                        if(!closing)MessageBox.Show(Window,summary+"\n\n"+details,"批量保存结果",MessageBoxButton.OK,MessageBoxImage.Information);
-                    }
+                    if(picker.Selection==null||picker.Selection.Count==0){Info("已取消选择，未下载作品",Muted);return false;}
+                    var result=await SaveBatch(picker.Selection, null, directory, cts);
+                    ShowBatchResult(result, false);
                     input.SelectAll();
-                    return;
+                    return !result.Cancelled && result.Issues.Count>0;
                 }
                 saved = await Task.Run(() => downloader.Save(target.AbsoluteUri, directory));
                 string file = Path.GetFileName(saved);
@@ -521,6 +586,7 @@ namespace ClipSave
                 SetBusy(false);
                 if (closing) Window.Close();
             }
+            return false;
         }
     }
 }

@@ -1,9 +1,10 @@
 <p align="center">
-  <img src="docs/images/cover.png" width="100%" alt="拾映 1.9.8 · 按类型筛选抖音作品，保存视频、图文、实况和长文章">
+  <img src="docs/images/cover.png" width="100%" alt="拾映 1.9.9 · 批量保存抖音作品，导出失败清单，勾选重试">
 </p>
 
 <p align="center">
-  <a href="https://github.com/rh-rx/shiying/releases/download/v1.9.8/Shiying-1.9.8.exe"><strong>下载 Windows 版 1.9.8</strong></a>　·　
+  <a href="https://github.com/rh-rx/shiying/releases/download/v1.9.9/Shiying-1.9.9.exe"><strong>下载 Windows 版 1.9.9</strong></a>　·　
+  <a href="docs/guide.md#retry">失败清单与重试</a>　·　
   <a href="docs/guide.md#types">核验作品类型</a>　·　
   <a href="docs/guide.md#article">保存文章</a>　·　
   <a href="#start">快速开始</a>　·　
@@ -18,7 +19,15 @@
 
 拾映是一款 Windows 桌面工具。粘贴一段抖音分享文案，就能保存视频、图文、实况照片和公开长文章。想从同一位博主的主页挑几条作品，可以先按序号、类型和标题筛选，再勾选下载。
 
-**1.9.8 新增[作品分类与核验](docs/guide.md#types)。** 在「全部」下查看已加载的作品，或按视频、图文、实况、文章、文字、其他筛选。每类都显示数量。点「核验类型」可检查待核验的条目。读到末页后，如果列表比主页显示的总数少，拾映会提示差额。
+**1.9.9 新增[失败清单与重试](docs/guide.md#retry)。** 批量保存后，查看每条失败原因，直接重试全部失败项，或只勾选其中几条。已完整保存的作品会跳过。部分保存的作品默认不勾选，手动勾选后会整条另存，保留原文件。
+
+[![拾映 1.9.9 失败清单，3 条失败已勾选，1 条部分保存未勾选](docs/images/24-retry.png)](docs/guide.md#retry)
+
+**想稍后再试？** 点「复制链接」或「导出清单」。导出的 TXT 包含所选作品的网址、标题和原因，之后可在主窗口点「导入清单」。拾映只在内存中保留最近一批的清单，开始下一批或退出前请先导出。
+
+**[作品分类与核验](docs/guide.md#types)**　可按视频、图文、实况、文章、文字、其他筛选。每类都显示数量。点「核验类型」可检查待核验的条目。读到末页后，如果列表与主页标注的总数不同，拾映会提示差额。
+
+1.9.9 还修复了大主页累计展示超过 1,024 条作品后可能中断的问题。作品中只有文字、没有图片和视频且带独立文字标记，才会分到「文字」。文字卡片带图片时仍按图文处理。
 
 [![拾映 1.9.8 的作品选择窗口，按类型查看数量并核验待确认的作品](docs/images/22-types.png)](docs/guide.md#types)
 
@@ -27,8 +36,8 @@
 <a id="start"></a>
 ## 快速开始
 
-- **直接运行**　下载 [Shiying-1.9.8.exe](https://github.com/rh-rx/shiying/releases/download/v1.9.8/Shiying-1.9.8.exe)，双击即可启动。升级时请先关闭旧版。
-- **配套文件**　[离线教程](https://github.com/rh-rx/shiying/releases/download/v1.9.8/Shiying-1.9.8-Guide.html)　·　[截图包](https://github.com/rh-rx/shiying/releases/download/v1.9.8/Shiying-1.9.8-Screenshots.zip)　·　[版本说明](https://github.com/rh-rx/shiying/releases/tag/v1.9.8)　·　[SHA-256 校验清单](https://github.com/rh-rx/shiying/releases/download/v1.9.8/SHA256SUMS.txt)
+- **直接运行**　下载 [Shiying-1.9.9.exe](https://github.com/rh-rx/shiying/releases/download/v1.9.9/Shiying-1.9.9.exe)，双击即可启动。升级前请先关闭旧版。
+- **配套文件**　[离线教程](https://github.com/rh-rx/shiying/releases/download/v1.9.9/Shiying-1.9.9-Guide.html)　·　[截图包](https://github.com/rh-rx/shiying/releases/download/v1.9.9/Shiying-1.9.9-Screenshots.zip)　·　[版本说明](https://github.com/rh-rx/shiying/releases/tag/v1.9.9)　·　[SHA-256 校验清单](https://github.com/rh-rx/shiying/releases/download/v1.9.9/SHA256SUMS.txt)
 - **从源码运行**　完整解压源码包，双击 `build.cmd`，编译完成后运行 `build\Shiying.exe`。
 
 适用于 Windows 10 / 11，需要 .NET Framework 4.8 或更高的 4.x 版本。读取主页、核对网页版画质或从公开网页补取文章正文时，需要 Chrome 或 Edge。
@@ -75,7 +84,7 @@
 | :---: | :---: |
 | [![兼容格式，可选 JPEG、PNG 或自动，也可限定只保存实况项](docs/images/09-compatible.png)](docs/images/09-compatible.png) | [![筛选并勾选文章](docs/images/20-articles.png)](docs/images/20-articles.png) |
 
-[查看全部 22 张界面截图 →](docs/screenshots.md)　上方的保存格式示例来自 1.9.6，文章筛选示例来自 1.9.7。[查看 1.9.8 的主窗口和作品选择窗口](docs/screenshots.md#types)
+[查看全部 24 张界面截图 →](docs/screenshots.md)　上方的保存格式示例来自 1.9.6，文章筛选示例来自 1.9.7。可对照查看 [1.9.8 的作品选择窗口](docs/screenshots.md#types) 和 [1.9.9 的主窗口与失败清单](docs/screenshots.md#retry)。
 
 ## 实况照片和画质
 

@@ -117,7 +117,7 @@
             <TextBlock x:Name="Counts" VerticalAlignment="Center" Foreground="#555A76" FontSize="13"
                        ToolTip="按作品号去重。已加载数量包含当前筛选范围之外的作品。"/>
             <Border x:Name="Missing" Background="#FFF1D9" CornerRadius="7" Padding="9,4" Margin="10,0,0,0"
-                    VerticalAlignment="Center" Visibility="Collapsed" ToolTip="公开列表已到末页，去重后的数量低于主页标注的作品数。">
+                    VerticalAlignment="Center" Visibility="Collapsed" ToolTip="公开列表已到末页。去重后的数量与主页标注不同，列表可能包含共同发布的作品。">
                 <TextBlock x:Name="MissingCount" FontSize="12" Foreground="#8F5819"/>
             </Border>
         </StackPanel>

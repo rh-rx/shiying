@@ -72,6 +72,7 @@ namespace ClipSave
         readonly Dictionary<string,ProfilePost> listed = new Dictionary<string,ProfilePost>();
         readonly Dictionary<string,ProfilePost> evidence = new Dictionary<string,ProfilePost>();
         WorksResponses worksResponses;
+        bool lastWorksResponse;
         public PublicProfile(string id, Uri original = null)
         {
             if (!Regex.IsMatch(id ?? "", @"\A[A-Za-z0-9_-]{6,180}\z")) throw new UserError("博主主页链接无效。");
@@ -383,6 +384,7 @@ namespace ClipSave
             else if (desktop && !interactive && !review)
             {
                 worksResponses = new WorksResponses(user);
+                lastWorksResponse = false;
                 Call("Network.enable",new {maxResourceBufferSize=8388608,maxTotalBufferSize=25165824},token);
             }
             else if (!desktop)
@@ -593,13 +595,16 @@ namespace ClipSave
                     if(Get(response,"base64Encoded") as bool?==true)
                         body=Encoding.UTF8.GetString(Convert.FromBase64String(body));
                     var types=ProfileData.ParseMetadata(body,user);
+                    if(types.Posts.Count>0)lastWorksResponse=types.ExplicitEnd;
                     foreach(var post in types.Posts)
                     {
                         // Keep only the type evidence, never the raw response
                         // or any addresses that accompanied it.
                         ProfilePost previous;
                         if(evidence.TryGetValue(post.Id,out previous))previous.MergeKind(post);
-                        else evidence[post.Id]=new ProfilePost{Id=post.Id,Kind=post.Kind,Confirmed=post.Confirmed};
+                        else evidence[post.Id]=new ProfilePost{Id=post.Id,Kind=post.Kind,
+                            Confirmed=post.Confirmed,HasImages=post.HasImages,CoCreated=post.CoCreated,
+                            PreviewImages=post.PreviewImages};
                         if(listed.TryGetValue(post.Id,out previous))previous.MergeKind(post);
                     }
                 }
@@ -617,16 +622,17 @@ namespace ClipSave
                 listed.Add(post.Id,post);
                 return false;
             });
-            if(Total>0 && listed.Count>=Total)page.HasMore=false;
+            // The count on the profile can omit collaborative posts. The
+            // preview already sets HasMore, and the desktop list has its own end.
             page.Cursor=page.HasMore?(++sequence).ToString(System.Globalization.CultureInfo.InvariantCulture):"";
             return page;
         }
 
         internal const string ReadWorks = @"(
 // Run only in the matching profile's public Works tab.
-(user,advance)=>{
- const report=(state,more=false,items=[],name='',total='')=>JSON.stringify({
-   state,status_code:0,name,total,aweme_list:items,has_more:more,max_cursor:items.length
+(user,advance,loaded=[])=>{
+ const report=(state,more=false,items=[],name='',total='',rendered=false)=>JSON.stringify({
+   state,status_code:0,name,total,aweme_list:items,has_more:more,max_cursor:items.length,rendered
  });
  if(location.origin!=='https://www.douyin.com'||location.pathname.replace(/\/$/,'')!=='/user/'+user)return report('away');
  if(new URL(location.href).searchParams.has('modal_id'))return report('away');
@@ -650,8 +656,10 @@ namespace ClipSave
    if(s)s.scrollTo({top:0,behavior:'instant'});
    return report('reset',false,[],name,total);
  }
- const items=[],seen=new Map();
- let last;
+ // A desktop list can retain thousands of cards. Only send new cards in
+ // bounded chunks, even if navigating back restores the whole page at once.
+ const items=[],seen=new Map(),known=new Set(loaded);
+ let last,overflow=false;
  const zone=root.querySelector('[data-e2e=""scroll-list""]')||root;
  const cards=zone.querySelectorAll('a[href],li[data-aweme-id],[data-e2e=""user-post-item""][data-aweme-id]');
  // Read the site's list messages, never the text of a video caption.
@@ -687,6 +695,9 @@ namespace ClipSave
    const caption=im?.alt||card.querySelector('[data-e2e=""video-desc""]')?.innerText||a.title||card.title||a.innerText||'';
    const type=a.getAttribute('data-aweme-type')||card.getAttribute('data-aweme-type')||'';
    if(type==='101'||type==='live')continue;
+   last=card;
+   if(known.has(id))continue;
+   if(items.length>=128&&!seen.has(id)){overflow=true;continue}
    gallery=gallery||!!card.querySelector('[data-e2e=""images-icon""]')||type==='68'||type==='150';
    article=article||!!card.querySelector('[data-e2e=""article-icon""]')||type==='163';
    let item=seen.get(id);
@@ -701,14 +712,13 @@ namespace ClipSave
    if(article)item.is_long_article=true;
    if(card.querySelector('[data-e2e=""live-photo-icon""]'))item.is_live_photo=true;
    if(card.querySelector('[data-e2e=""text-post-icon""]'))item.is_text_post=true;
-   last=card;
  }
  if(advance==='status')return report('waiting');
- if(advance&&last&&state==='ready'){
+ if(advance&&last&&state==='ready'&&!overflow){
    last.scrollIntoView({block:'end',inline:'nearest',behavior:'instant'});
    if(s)s.scrollTo({top:Math.min(s.scrollHeight,s.scrollTop+Math.max(480,s.clientHeight)),behavior:'instant'});
  }
- return report(state,state!=='end',items,name,total);
+ return report(state,state!=='end'||overflow,items,name,total,!!last);
 }
 )";
 
@@ -759,12 +769,15 @@ namespace ClipSave
             string state="";
             bool scroll=false;
             int lastScroll=-10, signInCount=0;
+            // Still read overlapping preview cards on the first desktop
+            // pages, which can contain stronger evidence than mobile hints.
+            string known=listed.Count<96?"[]":json.Serialize(listed.Keys.ToArray());
             for(int i=0;i<34;i++)
             {
                 Pause(i==0?160:415,token);
                 if(browser==null||browser.HasExited)throw new IOException();
                 string move=startAtTop?"'top'":scroll?"true":"false";
-                string data=Evaluate(ReadWorks+"('"+user+"',"+move+")",token);
+                string data=Evaluate(ReadWorks+"('"+user+"',"+move+","+known+")",token);
                 if(scroll)lastScroll=i;
                 scroll=false;
                 if(String.IsNullOrEmpty(data)){signInCount=0;continue;}
@@ -786,8 +799,16 @@ namespace ClipSave
                 if(page.Posts.Any(post=>!listed.ContainsKey(post.Id)))return Merge(page);
                 // A mid-list failure must not look like an end-of-list marker.
                 if(state=="end" && listed.Count>0)return Merge(page);
+                // Give the site time to render the last response and drain
+                // all chunks before ending a list without a visible footer.
+                if(state=="ready" && lastWorksResponse && i>=5 && listed.Count>0 &&
+                    evidence.Keys.All(id=>listed.ContainsKey(id)))
+                {
+                    page.HasMore=false;
+                    return Merge(page);
+                }
                 if(state=="error" && i>=4)break;
-                if(page.Posts.Count>0 && i-lastScroll>=5)scroll=true;
+                if((page.Posts.Count>0 || Get(meta,"rendered") as bool?==true) && i-lastScroll>=5)scroll=true;
             }
             throw new UserError(state=="away"?"未能打开该博主的作品列表，请重新点击「加载更多」。":
                 state=="error"?"抖音暂时未返回作品，已保留勾选，请稍后重试。":

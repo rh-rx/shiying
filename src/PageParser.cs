@@ -248,11 +248,11 @@ namespace ClipSave
 
         // Use the same per-image markers as the album exporter. This is
         // metadata inspection only. No media request is made here.
-        internal static bool IsLiveImage(Map image)
+        internal static bool IsLiveImage(Map image, bool acceptDimensions = true)
         {
             if (image == null) return false;
             var photo = new PhotoInfo();
-            Reader.Live(image, photo, "0");
+            Reader.Live(image, photo, "0", acceptDimensions);
             return photo.IsLive;
         }
 
@@ -753,7 +753,7 @@ namespace ClipSave
                 ranks[url] = MediaQuality.Combine(prior, quality);
             }
 
-            internal static void Live(Map image, PhotoInfo photo, string id)
+            internal static void Live(Map image, PhotoInfo photo, string id, bool acceptDimensions = true)
             {
                 object video = Get(image, "video", "motion", "live_photo_video", "livePhotoVideo", "live_video", "liveVideo");
                 object meta = Get(image, "live_photo_info", "livePhotoInfo", "live_photo", "livePhoto");
@@ -768,8 +768,8 @@ namespace ClipSave
                 photo.MotionRestricted = RestrictedClip(live) || RestrictedClip(motion) || RestrictedClip(direct as Map);
                 photo.IsLive = Flag(image, "is_live_photo", "isLivePhoto", "is_live", "isLive", "live_photo", "livePhoto") ||
                     Num(image, "live_photo_type", "livePhotoType") > 0 || (key.Length > 0 && key != "0" && key != "$undefined") ||
-                    photo.VideoSourceWidth > 0 ||
-                    (Num(dims, "video_publish_width", "videoPublishWidth") > 0 && Num(dims, "video_publish_height", "videoPublishHeight") > 0) ||
+                    (acceptDimensions && (photo.VideoSourceWidth > 0 ||
+                    (Num(dims, "video_publish_width", "videoPublishWidth") > 0 && Num(dims, "video_publish_height", "videoPublishHeight") > 0))) ||
                     photo.MotionRestricted;
                 if (photo.MotionRestricted || NotVideoType(motion) || NotVideoType(live) ||
                     (live == null && video == null && direct == null && key.Length == 0)) return;

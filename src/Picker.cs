@@ -21,6 +21,7 @@ namespace ClipSave
         internal readonly ProfilePost Post;
         readonly Action notify;
         bool selected;
+        bool coCreated;
         BitmapSource thumb;
         public string Title { get; private set; }
         public string Hint { get { return Title+"\n"+Post.Link; } }
@@ -52,7 +53,8 @@ namespace ClipSave
             {
                 bool showDuration=!String.IsNullOrWhiteSpace(Post.Duration) &&
                     ((Kind==PostKind.Video && Post.Duration.Contains(":")) || (IsGallery && Post.Duration.Contains("张")));
-                return "第 "+Position+" 条    ·    "+(showDuration?Post.Duration+"    ·    ":"")+"作品号 "+Post.Id;
+                return "第 "+Position+" 条    ·    "+(coCreated?"共同发布    ·    ":"")+
+                    (showDuration?Post.Duration+"    ·    ":"")+"作品号 "+Post.Id;
             }
         }
         public bool Chosen
@@ -65,7 +67,8 @@ namespace ClipSave
         void Changed(string key){var f=PropertyChanged;if(f!=null)f(this,new PropertyChangedEventArgs(key));}
         internal bool RefreshKind()
         {
-            if(Kind==Post.Kind && Confirmed==Post.Confirmed)return false;
+            if(Kind==Post.Kind && Confirmed==Post.Confirmed && coCreated==Post.CoCreated)return false;
+            coCreated=Post.CoCreated;
             Kind=Post.Kind;
             Confirmed=Post.Confirmed;
             Changed("Kind");Changed("TypeLabel");Changed("Confirmed");Changed("Detail");Changed("Hint");
@@ -75,7 +78,7 @@ namespace ClipSave
         internal PickRow(ProfilePost p,int position,Action refresh)
         {
             Post=p;Position=position;Number=position.ToString("D2");notify=refresh;
-            Kind=p.Kind;Confirmed=p.Confirmed;
+            Kind=p.Kind;Confirmed=p.Confirmed;coCreated=p.CoCreated;
             Title=String.IsNullOrWhiteSpace(p.Title)?"作品 "+p.Id:
                 System.Text.RegularExpressions.Regex.Replace(p.Title,@"\s+"," ").Trim();
         }
@@ -234,8 +237,8 @@ namespace ClipSave
             string count="已加载 "+Rows.Count+" 条";
             if(session!=null && session.Total>0)count+="  /  主页 "+session.Total+" 条";
             Get<TextBlock>("Counts").Text=count;
-            Get<Border>("Missing").Visibility=missing>0?Visibility.Visible:Visibility.Collapsed;
-            Get<TextBlock>("MissingCount").Text="少 "+missing+" 条";
+            Get<Border>("Missing").Visibility=missing!=0?Visibility.Visible:Visibility.Collapsed;
+            Get<TextBlock>("MissingCount").Text=(missing<0?"多 ":"少 ")+Math.Abs(missing)+" 条";
             Get<TextBlock>("VisibleCount").Text="当前显示 "+visible+" 条";
             Get<TextBlock>("PendingCount").Text=(pending==0 && Rows.Count>0)?"已加载作品的类型均已确认":"共 "+pending+" 条待核验";
             Get<TextBlock>("Selected").Text="已选 "+chosen+" 条"+(chosen>filtered?"（含筛选外 "+(chosen-filtered)+" 条）":"");
@@ -271,7 +274,8 @@ namespace ClipSave
             var verifier=session as IPostVerifier;
             if(loading||pending==0||stop.IsCancellationRequested||(session!=null&&verifier==null))return;
             var input=Rows.Where(r=>!r.Confirmed).Select(r=>new ProfilePost {
-                Id=r.Post.Id,Title=r.Post.Title,Cover=r.Post.Cover,Duration=r.Post.Duration,Kind=r.Kind,Confirmed=false
+                Id=r.Post.Id,Title=r.Post.Title,Cover=r.Post.Cover,Duration=r.Post.Duration,Kind=r.Kind,
+                Confirmed=false,HasImages=r.Post.HasImages,PreviewImages=r.Post.PreviewImages
             }).ToList();
             int before=input.Count;
             using(var current=CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
@@ -381,9 +385,9 @@ namespace ClipSave
                 Rows.Add(row);
                 Preview(row);
             }
-            bool complete=session!=null && session.Total>0 && Rows.Count>=session.Total;
-            missing=(session!=null && !page.HasMore)?Math.Max(0,session.Total-Rows.Count):0;
-            hasMore=session!=null && !complete && page.HasMore;
+            bool complete=session!=null && !page.HasMore && session.Total>0 && Rows.Count==session.Total;
+            missing=(session!=null && session.Total>0 && !page.HasMore)?session.Total-Rows.Count:0;
+            hasMore=session!=null && page.HasMore;
             bool canAdvance=hasMore && !String.IsNullOrEmpty(page.Cursor) && page.Cursor!="0" && cursors.Add(page.Cursor);
             if(canAdvance)cursor=page.Cursor;
             else if(hasMore)hasMore=!String.IsNullOrEmpty(cursor);
@@ -391,6 +395,7 @@ namespace ClipSave
             hint.Text=session==null?"仅下载勾选的作品。清单中的重复链接已合并。"
                 :complete?"已加载全部 "+Rows.Count+" 条作品。勾选后点击「下载所选」。"
                 :missing>0?"公开列表已到末页，比主页标注少 "+missing+" 条。"
+                :missing<0?"公开列表已到末页，比主页标注多 "+(-missing)+" 条。已按作品号去重。"
                 :!page.HasMore?"当前公开列表已加载完毕。"
                 :!canAdvance?"平台未返回新的分页信息，已暂停加载。"
                 :Rows.Count==0?"预览暂不可用，点击「加载更多」选择读取范围。"

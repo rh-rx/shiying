@@ -116,7 +116,7 @@ internal static class ProfileTests
         Expect(posts[5], PostKind.Gallery, false);
         for (int i = 6; i < 10; ++i)
         {
-            Expect(posts[i], PostKind.LivePhoto, true);
+            Expect(posts[i], PostKind.LivePhoto, i != 9);
             Check(posts[i].IsGallery && posts[i].Link.Contains("/note/"), "live photo routes to note");
         }
         Expect(posts[10], PostKind.Gallery, false);
@@ -129,6 +129,56 @@ internal static class ProfileTests
         Expect(posts[17], PostKind.Other, false);
         Expect(posts[18], PostKind.Gallery, true);
         Check(posts[2].Link.Contains("/video/") && posts[11].Link.Contains("/video/"), "generic share fallback");
+    }
+
+    static void StandaloneText()
+    {
+        var card = new { is_new_text_mode = 1, url_list = new[] { Jpeg } };
+        var live = new { is_new_text_mode = 1, live_photo_type = 1 };
+        var clip = new { url_list = new[] { "https://test.douyinvod.com/clip.mp4" } };
+        var text = new { content = "独立文字" };
+        var posts = Read(
+            new { aweme_id = Id(1), is_text_only = 1, images = new object[0], is_video_hint = true,
+                video = new { duration = 0, cover = Jpeg, play_addr = new { url_list = new string[0] } } },
+            new { awemeId = Id(2), textPostInfo = text, video = new { cover = Png, playAddr = "$undefined" } },
+            new { aweme_id = Id(3), aweme_type = "text" },
+            new { aweme_id = Id(4), aweme_type = 68, is_new_text_mode = 1, images = new[] { card },
+                desc = "#抖音能直接发文字啦", video = new { duration = 0, play_addr = new { } } },
+            new { aweme_id = Id(5), is_text_post = 1, images = new[] { card }, text_post_info = text },
+            new { aweme_id = Id(6), aweme_type = "text", image_post_info = new { images = new object[] { card, live } } },
+            new { awemeId = Id(7), awemeType = 163, isTextOnly = true, images = new[] { live } },
+            new { aweme_id = Id(8), aweme_type = 0, text_post_info = text },
+            new { awemeId = Id(9), isTextPost = true, video = new { playAddr = clip } },
+            new { aweme_id = Id(10), is_text_only = true, video = new { bit_rate = new[] { new { play_addr = clip } } } },
+            new { aweme_id = Id(11), is_new_text_mode = 1, desc = "纯文字", text = "文案" },
+            new { aweme_id = Id(12), is_new_text_mode = 0, images = new[] { new { is_new_text_mode = 0 } } },
+            new { aweme_id = Id(13), text_post_info = new { content = "带图", images = new[] { card } } },
+            new { aweme_id = Id(14), text_post_info = new { content = "有视频", video = new { play_addr = clip } } },
+            new { aweme_id = Id(15), aweme_type = 150, is_text_post = 1 }).Posts;
+        for (int i = 0; i < 3; ++i) Expect(posts[i], PostKind.Text, true);
+        Expect(posts[3], PostKind.Gallery, false);
+        Check(posts[3].Link.Contains("/note/") && posts[3].Duration == "1 张", "text card stays an image");
+        Expect(posts[4], PostKind.Gallery, false);
+        Expect(posts[5], PostKind.LivePhoto, true);
+        Expect(posts[6], PostKind.Article, true);
+        for (int i = 7; i < 10; ++i) Expect(posts[i], PostKind.Video, true);
+        Expect(posts[10], PostKind.Other, false);
+        Expect(posts[11], PostKind.Gallery, false);
+        Expect(posts[12], PostKind.Gallery, false);
+        Expect(posts[13], PostKind.Video, true);
+        Expect(posts[14], PostKind.Gallery, false);
+
+        var overlap = Read(
+            new { aweme_id = Id(1), is_text_post = true }, new { aweme_id = Id(1), images = new[] { card } },
+            new { aweme_id = Id(2), images = new[] { card } }, new { aweme_id = Id(2), is_text_only = true },
+            new { aweme_id = Id(3), is_text_only = true }, new { aweme_id = Id(3), images = new[] { live } },
+            new { aweme_id = Id(4), aweme_type = 0 }, new { aweme_id = Id(4), is_text_only = true },
+            new { aweme_id = Id(5), is_video_hint = true }, new { aweme_id = Id(5), is_text_only = true }).Posts;
+        Expect(overlap[0], PostKind.Gallery, false);
+        Expect(overlap[1], PostKind.Gallery, false);
+        Expect(overlap[2], PostKind.LivePhoto, true);
+        Expect(overlap[3], PostKind.Video, true);
+        Expect(overlap[4], PostKind.Text, true);
     }
 
     static void Overlap()
@@ -273,6 +323,7 @@ internal static class ProfileTests
         Galleries();
         Articles();
         Kinds();
+        StandaloneText();
         Overlap();
         Metadata();
         Filter();

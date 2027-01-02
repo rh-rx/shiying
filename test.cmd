@@ -61,9 +61,17 @@ if errorlevel 1 goto :failed
 if errorlevel 1 goto :failed
 tests\PostListTests.exe
 if errorlevel 1 goto :failed
-"%fw%\csc.exe" %common% /r:"%fw%\WPF\PresentationFramework.dll" /resource:src\Main.xaml,Main.xaml /resource:src\Picker.xaml,Picker.xaml /resource:src\RangeWindow.xaml,RangeWindow.xaml /main:OfflineUI /out:tests\OfflineUI.exe %core% src\App.cs src\Folders.cs src\Picker.cs src\RangeWindow.cs tests\OfflineUI.cs
+"%fw%\csc.exe" %common% /r:"%fw%\WPF\PresentationFramework.dll" /resource:src\RetryWindow.xaml,RetryWindow.xaml /main:RetryWindowTests /out:tests\RetryWindowTests.exe %core% src\RetryWindow.cs tests\RetryWindowTests.cs
+if errorlevel 1 goto :failed
+tests\RetryWindowTests.exe
+if errorlevel 1 goto :failed
+"%fw%\csc.exe" %common% /r:"%fw%\WPF\PresentationFramework.dll" /resource:src\Main.xaml,Main.xaml /resource:src\RetryWindow.xaml,RetryWindow.xaml /resource:src\Picker.xaml,Picker.xaml /resource:src\RangeWindow.xaml,RangeWindow.xaml /main:OfflineUI /out:tests\OfflineUI.exe %core% src\App.cs src\RetryWindow.cs src\Folders.cs src\Picker.cs src\RangeWindow.cs tests\OfflineUI.cs
 if errorlevel 1 goto :failed
 tests\OfflineUI.exe
+if errorlevel 1 goto :failed
+"%fw%\csc.exe" %common% /r:"%fw%\WPF\PresentationFramework.dll" /resource:src\Main.xaml,Main.xaml /resource:src\RetryWindow.xaml,RetryWindow.xaml /resource:src\Picker.xaml,Picker.xaml /resource:src\RangeWindow.xaml,RangeWindow.xaml /main:RetryFlowTests /out:tests\RetryFlowTests.exe %core% src\App.cs src\RetryWindow.cs src\Folders.cs src\Picker.cs src\RangeWindow.cs tests\RetryFlowTests.cs
+if errorlevel 1 goto :failed
+tests\RetryFlowTests.exe
 if errorlevel 1 goto :failed
 "%fw%\csc.exe" %common% /r:"%fw%\WPF\PresentationFramework.dll" /resource:src\Picker.xaml,Picker.xaml /resource:src\RangeWindow.xaml,RangeWindow.xaml /main:PickerPagingTests /out:tests\PickerPagingTests.exe %core% src\Picker.cs src\RangeWindow.cs tests\PickerPagingTests.cs
 if errorlevel 1 goto :failed

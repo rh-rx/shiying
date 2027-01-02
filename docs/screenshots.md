@@ -1,10 +1,19 @@
-[← 项目首页](../README.md)　·　[使用教程](guide.md)　·　[常见问题](guide.md#troubleshooting)
+[← 项目首页](../README.md)　·　[使用教程](guide.md)　·　[常见问题](guide.md#troubleshooting)　·　[下载截图和操作动图](https://github.com/rh-rx/shiying/releases/download/v1.9.9/Shiying-1.9.9-Screenshots.zip)
 
-# 拾映 1.9.8 界面图册
+# 拾映 1.9.9 界面图册
 
-第 21 和 22 张截图来自拾映 1.9.8。第 17 至 20 张展示 1.9.7 的主窗口和文章功能。第 1 至 16 张及操作动图来自 1.9.6。演示使用虚构的博主、作品和路径，链接只用于展示。点击任意截图可以查看大图。
+第 23 和 24 张截图展示拾映 1.9.9 的主窗口和失败清单。第 21 和 22 张截图来自拾映 1.9.8。第 17 至 20 张展示 1.9.7 的主窗口和文章功能。第 1 至 16 张及操作动图来自 1.9.6。演示使用虚构的博主、作品和路径，链接只用于展示。点击任意截图可以查看大图。
 
-[下载完整截图包](https://github.com/rh-rx/shiying/releases/download/v1.9.8/Shiying-1.9.8-Screenshots.zip)　·　[作品分类](#types)　·　[长文章](#articles)　·　[主窗口与保存格式](#main)　·　[主页批量选择](#walkthrough)　·　[进度与结果](#results)
+[失败清单](#retry)　·　[作品分类](#types)　·　[长文章](#articles)　·　[主窗口与保存格式](#main)　·　[主页批量选择](#walkthrough)　·　[进度与结果](#results)
+
+<a id="retry"></a>
+## 1.9.9　查看失败原因，勾选重试
+
+| 23　主窗口 | 24　失败清单 |
+| :---: | :---: |
+| [![拾映 1.9.9 主窗口，可导入清单并调整保存位置](images/23-home.png)](images/23-home.png) | [![失败清单，3 条失败默认勾选，1 条部分保存须手动勾选](images/24-retry.png)](images/24-retry.png) |
+
+图中共 28 条作品，24 条已完整保存。直接点 **重试全部失败项** 会重试 3 条。剩下 1 条已部分保存，手动勾选才会整条另存。[了解筛选、导出和重试](guide.md#retry)
 
 <a id="types"></a>
 ## 1.9.8　从主页按类型挑选作品
